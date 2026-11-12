@@ -768,20 +768,19 @@ insert into part_stats select i, i % 20 from generate_series(1, 10000) i;
 alter table part_stats exchange partition for (25) with table ft5;
 analyze part_stats;
 explain select * from part_stats where a in (5,10,15,20,25);
-                                            QUERY PLAN                                            
---------------------------------------------------------------------------------------------------
+                                        QUERY PLAN                                        
+------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)  (cost=0.00..862.19 rows=6 width=8)
-   ->  Append  (cost=0.00..862.19 rows=2 width=8)
+   ->  Append  (cost=0.00..862.18 rows=2 width=8)
          ->  Dynamic Seq Scan on part_stats  (cost=0.00..431.18 rows=2 width=8)
                Number of partitions to scan: 2 (out of 3)
                Filter: (a = ANY ('{5,10,15,20,25}'::integer[]))
-         ->  Result  (cost=0.00..431.01 rows=1 width=8)
-               Filter: (a = ANY ('{5,10,15,20,25}'::integer[]))
-               ->  Redistribute Motion 1:3  (slice2)  (cost=0.00..431.01 rows=34 width=8)
-                     ->  Dynamic Foreign Scan on part_stats  (cost=0.00..431.00 rows=100 width=8)
-                           Number of partitions to scan: 1 (out of 3)
+         ->  Redistribute Motion 1:3  (slice2)  (cost=0.00..431.01 rows=1 width=8)
+               ->  Dynamic Foreign Scan on part_stats  (cost=0.00..431.01 rows=2 width=8)
+                     Filter: (a = ANY ('{5,10,15,20,25}'::integer[]))
+                     Number of partitions to scan: 1 (out of 3)
  Optimizer: GPORCA
-(11 rows)
+(10 rows)
 
 -- A get must be estimated from the partitions it scans, not from the root:
 -- the heap side must not include the foreign leaf's rows and vice versa.
@@ -810,20 +809,19 @@ explain select * from part_web;
 (8 rows)
 
 explain select * from part_web where a = 5;
-                                             QUERY PLAN                                             
-----------------------------------------------------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)  (cost=0.00..929.70 rows=1 width=8)
-   ->  Append  (cost=0.00..929.70 rows=1 width=8)
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)  (cost=0.00..915.98 rows=1 width=8)
+   ->  Append  (cost=0.00..915.98 rows=1 width=8)
          ->  Dynamic Seq Scan on part_web  (cost=0.00..431.18 rows=1 width=8)
                Number of partitions to scan: 2 (out of 3)
                Filter: (a = 5)
-         ->  Result  (cost=0.00..498.52 rows=1 width=8)
-               Filter: (a = 5)
-               ->  Redistribute Motion 1:3  (slice2)  (cost=0.00..487.55 rows=333334 width=8)
-                     ->  Dynamic Foreign Scan on part_web  (cost=0.00..451.90 rows=1000000 width=8)
-                           Number of partitions to scan: 1 (out of 3)
+         ->  Redistribute Motion 1:3  (slice2)  (cost=0.00..484.80 rows=1 width=8)
+               ->  Dynamic Foreign Scan on part_web  (cost=0.00..484.80 rows=1 width=8)
+                     Filter: (a = 5)
+                     Number of partitions to scan: 1 (out of 3)
  Optimizer: GPORCA
-(11 rows)
+(10 rows)
 
 explain select * from part_web where b >= 0;
                                              QUERY PLAN                                             
