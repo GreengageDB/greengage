@@ -1568,7 +1568,7 @@
     <dxl:Plan Id="0" SpaceSize="18">
       <dxl:GatherMotion InputSegments="0,1,2" OutputSegments="-1">
         <dxl:Properties>
-          <dxl:Cost StartupCost="0" TotalCost="1293.040941" Rows="50.000024" Width="20"/>
+          <dxl:Cost StartupCost="0" TotalCost="1293.034207" Rows="49.382716" Width="20"/>
         </dxl:Properties>
         <dxl:ProjList>
           <dxl:ProjElem ColId="0" Alias="id1">
@@ -1591,7 +1591,7 @@
         <dxl:SortingColumnList/>
         <dxl:Result>
           <dxl:Properties>
-            <dxl:Cost StartupCost="0" TotalCost="1293.037214" Rows="50.000024" Width="20"/>
+            <dxl:Cost StartupCost="0" TotalCost="1293.030527" Rows="49.382716" Width="20"/>
           </dxl:Properties>
           <dxl:ProjList>
             <dxl:ProjElem ColId="0" Alias="id1">
@@ -1618,7 +1618,7 @@
           <dxl:OneTimeFilter/>
           <dxl:HashJoin JoinType="Left">
             <dxl:Properties>
-              <dxl:Cost StartupCost="0" TotalCost="1293.036117" Rows="100.000000" Width="20"/>
+              <dxl:Cost StartupCost="0" TotalCost="1293.029430" Rows="100.000000" Width="20"/>
             </dxl:Properties>
             <dxl:ProjList>
               <dxl:ProjElem ColId="0" Alias="id1">
@@ -1674,7 +1674,7 @@
             </dxl:TableScan>
             <dxl:HashJoin JoinType="Right">
               <dxl:Properties>
-                <dxl:Cost StartupCost="0" TotalCost="862.014038" Rows="79.999960" Width="12"/>
+                <dxl:Cost StartupCost="0" TotalCost="862.013492" Rows="41.000000" Width="12"/>
               </dxl:Properties>
               <dxl:ProjList>
                 <dxl:ProjElem ColId="9" Alias="id2">
