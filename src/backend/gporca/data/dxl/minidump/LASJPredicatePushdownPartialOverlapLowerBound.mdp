@@ -1104,7 +1104,7 @@
     <dxl:Plan Id="0" SpaceSize="3">
       <dxl:GatherMotion InputSegments="0,1,2" OutputSegments="-1">
         <dxl:Properties>
-          <dxl:Cost StartupCost="0" TotalCost="862.020519" Rows="55.803547" Width="16"/>
+          <dxl:Cost StartupCost="0" TotalCost="862.020489" Rows="55.309759" Width="16"/>
         </dxl:Properties>
         <dxl:ProjList>
           <dxl:ProjElem ColId="0" Alias="id1">
@@ -1124,7 +1124,7 @@
         <dxl:SortingColumnList/>
         <dxl:Result>
           <dxl:Properties>
-            <dxl:Cost StartupCost="0" TotalCost="862.017191" Rows="55.803547" Width="16"/>
+            <dxl:Cost StartupCost="0" TotalCost="862.017191" Rows="55.309759" Width="16"/>
           </dxl:Properties>
           <dxl:ProjList>
             <dxl:ProjElem ColId="0" Alias="id1">
