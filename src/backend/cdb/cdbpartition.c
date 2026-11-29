@@ -7579,6 +7579,117 @@ atpxSkipper(PartitionNode *pNode, int *skipped)
 	}
 }								/* end atpxSkipper */
 
+static List *
+build_rename_part_recurse(PartitionRule *rule, const char *old_parentname,
+						  const char *new_parentname,
+						  int *skipped)
+{
+
+	RangeVar   *rv;
+	Relation	rel;
+	char	   *relname = NULL;
+	char		newRelNameBuf[(NAMEDATALEN * 2)];
+	List	   *l1 = NIL;
+
+	rel = heap_open(rule->parchildrelid, AccessShareLock);
+
+	relname = pstrdup(RelationGetRelationName(rel));
+
+	rv = makeRangeVar(get_namespace_name(RelationGetNamespace(rel)),
+					  relname, -1);
+
+	/* unlock, because we have a lock on the master */
+	heap_close(rel, AccessShareLock);
+
+	/*
+	 * The child name should contain the old parent name as a prefix - check
+	 * the length and compare to make sure.
+	 *
+	 * To build the new child name, just use the new name as a prefix, and use
+	 * the remainder of the child name (the part after the old parent name
+	 * prefix) as the suffix.
+	 */
+	if (strlen(old_parentname) > strlen(relname))
+	{
+		if (skipped)
+			*skipped += 1;
+
+		atpxSkipper(rule->children, skipped);
+	}
+	else
+	{
+		if (0 != (strncmp(old_parentname, relname, strlen(old_parentname))))
+		{
+			if (skipped)
+				*skipped += 1;
+			atpxSkipper(rule->children, skipped);
+		}
+		else
+		{
+			snprintf(newRelNameBuf, sizeof(newRelNameBuf), "%s%s",
+					 new_parentname, relname + strlen(old_parentname));
+
+			if (strlen(newRelNameBuf) > NAMEDATALEN)
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_TABLE_DEFINITION),
+						 errmsg("relation name \"%s\" for child partition is too long",
+								newRelNameBuf)));
+
+			l1 = lappend(l1, list_make2(rv, pstrdup(newRelNameBuf)));
+
+			/* add the child lists next (not first) */
+			{
+				List	   *l2 = NIL;
+
+				if (rule->children)
+					l2 = atpxRenameList(rule->children,
+										relname, newRelNameBuf, skipped);
+
+				if (l2)
+					l1 = list_concat(l1, l2);
+			}
+		}
+	}
+	return l1;
+}
+
+List *
+atpxRenameList(PartitionNode *pNode,
+			   char *old_parentname, const char *new_parentname, int *skipped)
+{
+	List	   *l1 = NIL;
+	ListCell   *lc;
+
+	if (!pNode)
+		return l1;
+
+	/* add entries for rules at current level */
+	foreach(lc, pNode->rules)
+	{
+		PartitionRule *rule = lfirst(lc);
+
+		l1 = list_concat(l1,
+						 build_rename_part_recurse(rule,
+												   old_parentname,
+												   new_parentname,
+												   skipped));
+	}							/* end foreach */
+
+	/* and the default partition */
+	if (pNode->default_part)
+	{
+		PartitionRule *rule = pNode->default_part;
+
+		l1 = list_concat(l1,
+						 build_rename_part_recurse(rule,
+												   old_parentname,
+												   new_parentname,
+												   skipped));
+	}
+
+	return l1;
+}								/* end atpxRenameList */
+
 /*
  * Recover CREATE's label from the physical name. Anonymous partitions have
  * no catalog name: the numeric (or ADD PARTITION's r-prefixed) identifier

@@ -195,6 +195,10 @@ exchange_part_rule(Oid oldrelid, Oid newrelid);
 extern void
 exchange_permissions(Oid oldrelid, Oid newrelid);
 
+extern List *
+atpxRenameList(PartitionNode *pNode,
+			   char *old_parentname, const char *new_parentname, int *skipped);
+
 extern void RenamePartitionChildren(PartitionNode *pNode, const char *old_parent,
 									const char *new_parent, ProcessUtilityContext context,
 									int *renamed, int *skipped);
