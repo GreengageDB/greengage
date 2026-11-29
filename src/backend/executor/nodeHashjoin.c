@@ -1598,15 +1598,11 @@ ExecHashJoinGetSavedTuple(HashJoinState *hjstate,
 				(errcode_for_file_access(),
 				 errmsg("could not read from hash-join temporary file: read only %zu of %zu bytes",
 						nread, sizeof(header))));
-	if (header[1] < SizeofMinimalTupleHeader || !AllocSizeIsValid(header[1]))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATA_CORRUPTED),
-				 errmsg("invalid tuple length in hash-join temporary file: %u",
-						header[1])));
+	Assert(header[1] >= SizeofMinimalTupleHeader &&
+		   AllocSizeIsValid(header[1]));
 	*hashvalue = header[0];
 	tuple = (MinimalTuple) palloc(header[1]);
 	tuple->t_len = header[1];
-	MemSet(tuple->mt_padding, 0, MINIMAL_TUPLE_PADDING);
 	tupbodylen = header[1] - MINIMAL_TUPLE_DATA_OFFSET;
 	nread = BufFileRead(file,
 						(char *) tuple + MINIMAL_TUPLE_DATA_OFFSET,
