@@ -2299,9 +2299,9 @@ CHistogram::ComputeSkew()
 	GPOS_DELETE_ARRAY(sample_rate);
 
 	// second moment: variance
-	DOUBLE moment2 = (DOUBLE) (num2 / GPOPT_SKEW_SAMPLE_SIZE);
+	DOUBLE moment2 = (DOUBLE)(num2 / GPOPT_SKEW_SAMPLE_SIZE);
 	// third moment: a/symmetry
-	DOUBLE moment3 = (DOUBLE) (num3 / GPOPT_SKEW_SAMPLE_SIZE);
+	DOUBLE moment3 = (DOUBLE)(num3 / GPOPT_SKEW_SAMPLE_SIZE);
 
 	if (moment2 == 0)
 	{
