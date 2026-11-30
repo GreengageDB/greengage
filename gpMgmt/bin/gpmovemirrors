@@ -119,6 +119,7 @@ def parseargs():
     try:
         if options.coordinator_data_directory is None:
             options.coordinator_data_directory = get_coordinatordatadir()
+        set_coordinatordatadir(options.coordinator_data_directory)
         options.gphome = get_gphome()
     except GpError as msg:
         logger.error(msg)
