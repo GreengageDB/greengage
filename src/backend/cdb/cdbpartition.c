@@ -7710,7 +7710,7 @@ partition_rename_label(const char *parent, const char *depth,
 
 		if (parname && *parname)
 		{
-			size_t len = strlen(parname);
+			size_t		len = strlen(parname);
 
 			if (strncmp(suffix, parname, len) != 0)
 				continue;
@@ -7735,7 +7735,8 @@ partition_rename_label(const char *parent, const char *depth,
 		matches = strcmp(expected, relname) == 0;
 		pfree(expected);
 		if (matches)
-			return parname && *parname ? psprintf("prt_%s", parname) : pstrdup(label);
+			return parname && *parname ? psprintf("prt_%s", parname) :
+				pstrdup(label);
 	}
 
 	return NULL;
@@ -7771,7 +7772,8 @@ rename_partition_rule(PartitionRule *rule, const char *depth,
 		RenameStmt *stmt = makeNode(RenameStmt);
 
 		stmt->renameType = OBJECT_TABLE;
-		stmt->relation = makeRangeVar(get_namespace_name(namespaceid), oldname, -1);
+		stmt->relation = makeRangeVar(get_namespace_name(namespaceid),
+									  oldname, -1);
 		stmt->newname = newname;
 		stmt->bAllowPartn = true;
 		ProcessUtility((Node *) stmt, synthetic_sql, context,
@@ -7779,7 +7781,8 @@ rename_partition_rule(PartitionRule *rule, const char *depth,
 		(*renamed)++;
 	}
 
-	RenamePartitionChildren(rule->children, oldname, newname, context, renamed, skipped);
+	RenamePartitionChildren(rule->children, oldname, newname, context,
+								renamed, skipped);
 }
 
 /* Rename each child before choosing the next name so collisions are visible. */
@@ -7796,11 +7799,11 @@ RenamePartitionChildren(PartitionNode *pNode, const char *old_parent,
 
 	snprintf(depth, sizeof(depth), "%d", pNode->part->parlevel + 1);
 	foreach(lc, pNode->rules)
-		rename_partition_rule(lfirst(lc), depth, old_parent, new_parent, context,
-							  renamed, skipped);
+		rename_partition_rule(lfirst(lc), depth, old_parent, new_parent,
+							  context, renamed, skipped);
 	if (pNode->default_part)
-		rename_partition_rule(pNode->default_part, depth, old_parent, new_parent, context,
-							  renamed, skipped);
+		rename_partition_rule(pNode->default_part, depth, old_parent, new_parent,
+							  context, renamed, skipped);
 }
 
 /* Construct the PgPartRule for a branch of a partitioning hierarchy.

@@ -2118,7 +2118,7 @@ choose_relation_name(const char *name1, const char *name2, const char *label,
 
 		if (!found)
 		{
-			Oid owner = get_relname_relid(relname, namespaceid);
+			Oid			owner = get_relname_relid(relname, namespaceid);
 
 			if (!OidIsValid(owner) || owner == self)
 				break;
@@ -2152,8 +2152,8 @@ ChooseRelationName(const char *name1, const char *name2,
 
 char *
 ChooseRelationNameWithCache(const char *name1, const char *name2,
-				   const char *label, Oid namespaceid,
-				   HTAB *cache)
+							const char *label, Oid namespaceid,
+							HTAB *cache)
 {
 	return choose_relation_name(name1, name2, label, namespaceid, cache, InvalidOid);
 }

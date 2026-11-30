@@ -460,6 +460,15 @@ where oid = 'partition_ddl2.dst_012345678901234567890123456789012345678901234567
 and relname = 'dst_01234567890123456789012345678901234567890123456789_1_prt_p';
 ROLLBACK;
 
+-- ALTER INDEX also accepts a table name and must rename its partitions.
+begin;
+create table index_rename_source (id int) distributed by (id)
+partition by list (id) (partition p values (1));
+alter index index_rename_source rename to index_rename_target;
+select partitiontablename from pg_partitions where schemaname = 'partition_ddl2'
+and tablename = 'index_rename_target';
+rollback;
+
 -- Both subpartitions need the same shortened name under the new root.
 begin;
 create table nested_source (id int, n int) distributed by (id)

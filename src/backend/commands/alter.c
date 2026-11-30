@@ -414,10 +414,11 @@ ExecRenameStmt(RenameStmt *stmt)
 									NULL);
 
 		/*
-		 * ALTER INDEX RENAME can also target a table. Generated child
-		 * renames set bAllowPartn to skip this traversal.
+		 * ALTER INDEX RENAME can also target a table. Generated child renames
+		 * set bAllowPartn to skip this traversal.
 		 */
-		if ((stmt->renameType == OBJECT_TABLE || stmt->renameType == OBJECT_INDEX) &&
+		if ((stmt->renameType == OBJECT_TABLE ||
+			 stmt->renameType == OBJECT_INDEX) &&
 			OidIsValid(result) && !stmt->bAllowPartn &&
 			!rel_is_child_partition(result))
 		{
@@ -433,8 +434,9 @@ ExecRenameStmt(RenameStmt *stmt)
 				 * available to the child name chooser on the coordinator.
 				 */
 				CommandCounterIncrement();
-				RenamePartitionChildren(pNode, stmt->relation->relname, stmt->newname,
-										PROCESS_UTILITY_QUERY, &renamed, &skipped);
+				RenamePartitionChildren(pNode, stmt->relation->relname,
+										stmt->newname, PROCESS_UTILITY_QUERY,
+										&renamed, &skipped);
 				if (renamed && skipped)
 					ereport(WARNING,
 							(errcode(ERRCODE_INVALID_PARAMETER_VALUE),

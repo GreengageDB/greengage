@@ -17287,7 +17287,7 @@ ATPExecPartRename(Relation rel,
 					   NULL);
 
 		RenamePartitionChildren(pNode, targetrelname, relname,
-								PROCESS_UTILITY_SUBCOMMAND, &renamed, &skipped);
+							 PROCESS_UTILITY_SUBCOMMAND, &renamed, &skipped);
 
 		/* MPP-6929: metadata tracking */
 		MetaTrackUpdObject(RelationRelationId,

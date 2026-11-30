@@ -556,6 +556,17 @@ on_all_primary_segments
 t
 (1 row)
 ROLLBACK;
+-- ALTER INDEX also accepts a table name and must rename its partitions.
+begin;
+create table index_rename_source (id int) distributed by (id)
+partition by list (id) (partition p values (1));
+alter index index_rename_source rename to index_rename_target;
+select partitiontablename from pg_partitions where schemaname = 'partition_ddl2'
+and tablename = 'index_rename_target';
+partitiontablename
+index_rename_target_1_prt_p
+(1 row)
+rollback;
 -- Both subpartitions need the same shortened name under the new root.
 begin;
 create table nested_source (id int, n int) distributed by (id)
