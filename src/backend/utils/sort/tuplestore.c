@@ -372,6 +372,8 @@ static unsigned int getlen(Tuplestorestate *state, bool eofOK);
 static void *copytup_heap(Tuplestorestate *state, void *tup);
 static void writetup_heap(Tuplestorestate *state, void *tup);
 static void *readtup_heap(Tuplestorestate *state, unsigned int len);
+static void
+readtup_heap_data(Tuplestorestate *state, unsigned int len, MinimalTuple tuple);
 static SharedFileSet *attach_shareinput_fileset(dsm_handle handle);
 static SharedFileSet *create_shareinput_fileset(dsm_handle *handle_out);
 
@@ -1839,12 +1841,40 @@ readtup_heap(Tuplestorestate *state, unsigned int len)
 	unsigned int tupbodylen = len - sizeof(int);
 	unsigned int tuplen = tupbodylen + MINIMAL_TUPLE_DATA_OFFSET;
 	MinimalTuple tuple = (MinimalTuple) palloc(tuplen);
-	char	   *tupbody = (char *) tuple + MINIMAL_TUPLE_DATA_OFFSET;
-	size_t		nread;
 
 	USEMEM(state, GetMemoryChunkSpace(tuple));
+	readtup_heap_data(state, len, tuple);
+	return (void *) tuple;
+}
+
+/* Read tuple bytes into storage supplied by either allocation policy. */
+static void
+readtup_heap_data(Tuplestorestate *state, unsigned int len, MinimalTuple tuple)
+{
+	unsigned int tupbodylen = len - sizeof(int);
+	char	   *tupbody = (char *) tuple + MINIMAL_TUPLE_DATA_OFFSET;
+	void	   *buffer;
+	size_t		readlen = tupbodylen;
+	size_t		nread;
+
+	tuple->t_len = tupbodylen + MINIMAL_TUPLE_DATA_OFFSET;
+
+	/*
+	 * Usually the tuple body and trailing length word are already buffered.
+	 * Consume both together, copying only the body into the allocated tuple.
+	 * Keep the normal reads for tuples that cross a buffer boundary, and for
+	 * compressed files, where BufFileReadFromBuffer cannot supply the data.
+	 */
+	if (state->backward)
+		readlen += sizeof(unsigned int);
+	buffer = BufFileReadFromBuffer(state->myfile, readlen);
+	if (buffer != NULL)
+	{
+		memcpy(tupbody, buffer, tupbodylen);
+		return;
+	}
+
 	/* read in the tuple proper */
-	tuple->t_len = tuplen;
 	nread = BufFileRead(state->myfile, (void *) tupbody, tupbodylen);
 	if (nread != (size_t) tupbodylen)
 		ereport(ERROR,
@@ -1853,15 +1883,17 @@ readtup_heap(Tuplestorestate *state, unsigned int len)
 						nread, (size_t) tupbodylen)));
 	if (state->backward)		/* need trailing length word? */
 	{
-		nread = BufFileRead(state->myfile, (void *) &tuplen, sizeof(tuplen));
-		if (nread != sizeof(tuplen))
+		unsigned int trailinglen;
+
+		nread = BufFileRead(state->myfile, (void *) &trailinglen, sizeof(trailinglen));
+		if (nread != sizeof(trailinglen))
 			ereport(ERROR,
 					(errcode_for_file_access(),
 					 errmsg("could not read from tuplestore temporary file: read only %zu of %zu bytes",
-							nread, sizeof(tuplen))));
+							nread, sizeof(trailinglen))));
 	}
-	return (void *) tuple;
 }
+
 
 /*
  * tuplestore_set_instrument
