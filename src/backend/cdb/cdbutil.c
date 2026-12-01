@@ -734,15 +734,14 @@ cdbcomponent_updateCdbComponents(void)
 }
 
 /*
- * cdbcomponent_getCdbComponents
+ * cdbcomponent_getCdbComponents 
  *
- * Return the process-wide cached CdbComponentDatabases, constructing it on
- * first use.  The structure and all its subsidiary allocations live in the
- * dedicated CdbComponentsContext (a child of TopMemoryContext).  Released by
- * cdbcomponent_destroyCdbComponents().
+ *
+ * Storage for the SegmentInstances block and all subsidiary
+ * structures are allocated from the caller's context.
  */
 CdbComponentDatabases *
-cdbcomponent_getCdbComponents(void)
+cdbcomponent_getCdbComponents()
 {
 	PG_TRY();
 	{
@@ -766,15 +765,12 @@ cdbcomponent_getCdbComponents(void)
 }
 
 /*
- * cdbcomponent_destroyCdbComponents
+ * cdbcomponet_destroyCdbComponents 
  *
- * Destroy the cached CdbComponentDatabases: disconnect and destroy all
- * idle QEs (including writers), drop the segment IP cache, and delete
- * CdbComponentsContext, which releases the structure and all its
- * subsidiary allocations.
+ * Disconnect and destroy all idle QEs, releases the memory
+ * occupied by the CdbComponentDatabases
  *
- * Callers must clean up the QEs used by their dispatcher states first
- * (asserted: no active QEs may remain).
+ * callers must clean up QEs used by dispatcher states.
  */
 void
 cdbcomponent_destroyCdbComponents(void)
