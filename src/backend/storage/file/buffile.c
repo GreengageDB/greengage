@@ -762,6 +762,42 @@ BufFileReadFromBuffer(BufFile *file, size_t size)
 }
 
 /*
+ * Consume a complete record from the buffer of a read-only random-access
+ * file. The leading unsigned int length includes itself and the body, but
+ * excludes trailer_size bytes. max_record_len limits that leading length.
+ * On success, return the body and set *len. The body remains valid until the
+ * next operation on the file. On a miss, leave the file position unchanged.
+ */
+const void *
+BufFileReadRecordFromBuffer(BufFile *file, size_t trailer_size,
+							size_t max_record_len, unsigned int *len)
+{
+	const char *record;
+	size_t		available;
+	unsigned int record_len;
+
+	if (!file->readOnly || file->state != BFS_RANDOM_ACCESS ||
+		file->pos >= file->nbytes)
+		return NULL;
+	Assert(!file->dirty);
+
+	available = file->nbytes - file->pos;
+	if (available < sizeof(record_len))
+		return NULL;
+
+	record = file->buffer.data + file->pos;
+	/* A record can start at an unaligned offset. */
+	memcpy(&record_len, record, sizeof(record_len));
+	if (record_len < sizeof(record_len) || record_len > max_record_len ||
+		record_len > available || trailer_size > available - record_len)
+		return NULL;
+
+	file->pos += record_len + trailer_size;
+	*len = record_len;
+	return record + sizeof(record_len);
+}
+
+/*
  * BufFileWrite
  *
  * Like fwrite() except we assume 1-byte element size and report errors via

@@ -1198,24 +1198,14 @@ tuplestore_puttuple_common(Tuplestorestate *state, void *tuple)
 	}
 }
 
-/* Read a disk tuple, optionally reusing the active read pointer's buffer. */
-static void *
-readtup_for_slot(Tuplestorestate *state, unsigned int len,
-				 TupleTableSlot *reuse_slot, bool *should_free)
+/* Clear the destination before reusing or resizing its borrowed tuple. */
+static MinimalTuple
+readtup_reuse_buffer(Tuplestorestate *state, TupleTableSlot *slot, Size tuplen)
 {
-	Size		tuplen = len - sizeof(int) + MINIMAL_TUPLE_DATA_OFFSET;
-	TSReadPointer *readptr;
+	TSReadPointer *readptr = &state->readptrs[state->activeptr];
 
-	/* Keep at most one block of scratch space per reader. */
-	if (reuse_slot == NULL || tuplen > BLCKSZ)
-	{
-		*should_free = true;
-		return READTUP(state, len);
-	}
-
-	readptr = &state->readptrs[state->activeptr];
-	/* The slot may still reference the buffer we're about to overwrite. */
-	ExecClearTuple(reuse_slot);
+	Assert(tuplen <= BLCKSZ);
+	ExecClearTuple(slot);
 	if (tuplen > readptr->tuple_buffer_capacity)
 	{
 		Size		capacity = Min(BLCKSZ, Max(tuplen, 2 * readptr->tuple_buffer_capacity));
@@ -1227,9 +1217,53 @@ readtup_for_slot(Tuplestorestate *state, unsigned int len,
 		readptr->tuple_buffer_capacity = capacity;
 	}
 
-	readtup_heap_data(state, len, readptr->tuple_buffer);
-	*should_free = false;
 	return readptr->tuple_buffer;
+}
+
+/* Read a disk tuple, optionally reusing the active read pointer's buffer. */
+static void *
+readtup_for_slot(Tuplestorestate *state, unsigned int len,
+				 TupleTableSlot *reuse_slot, bool *should_free)
+{
+	Size		tuplen = len - sizeof(len) + MINIMAL_TUPLE_DATA_OFFSET;
+	MinimalTuple tuple;
+
+	/* Keep at most one block of scratch space per reader. */
+	if (reuse_slot == NULL || tuplen > BLCKSZ)
+	{
+		*should_free = true;
+		return READTUP(state, len);
+	}
+
+	tuple = readtup_reuse_buffer(state, reuse_slot, tuplen);
+	readtup_heap_data(state, len, tuple);
+	*should_free = false;
+	return tuple;
+}
+
+/* Try to read the length, tuple body and optional footer in one operation. */
+static MinimalTuple
+readtup_buffered(Tuplestorestate *state, TupleTableSlot *slot)
+{
+	unsigned int len;
+	size_t		trailer_size = state->backward ? sizeof(len) : 0;
+	size_t		max_record_len = BLCKSZ - MINIMAL_TUPLE_DATA_OFFSET + sizeof(len);
+	const void *body;
+	Size		bodylen;
+	Size		tuplen;
+	MinimalTuple tuple;
+
+	body = BufFileReadRecordFromBuffer(state->myfile, trailer_size,
+									   max_record_len, &len);
+	if (body == NULL)
+		return NULL;
+
+	bodylen = len - sizeof(len);
+	tuplen = bodylen + MINIMAL_TUPLE_DATA_OFFSET;
+	tuple = readtup_reuse_buffer(state, slot, tuplen);
+	tuple->t_len = tuplen;
+	memcpy((char *) tuple + MINIMAL_TUPLE_DATA_OFFSET, body, bodylen);
+	return tuple;
 }
 
 /*
@@ -1318,6 +1352,16 @@ tuplestore_gettuple(Tuplestorestate *state, bool forward,
 		case TSS_READFILE:
 			if (forward)
 			{
+				if (reuse_slot != NULL)
+				{
+					tup = readtup_buffered(state, reuse_slot);
+					if (tup != NULL)
+					{
+						*should_free = false;
+						return tup;
+					}
+				}
+
 				if ((tuplen = getlen(state, true)) != 0)
 				{
 					tup = readtup_for_slot(state, tuplen, reuse_slot, should_free);
