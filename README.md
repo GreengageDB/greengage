@@ -41,7 +41,7 @@ Follow [appropriate linux steps](README.Linux.md) for getting your system ready 
 
 ```sh
 # Initialize and update submodules in the repository
-git submodule update --init --recursive --force
+git submodule update --init --recursive
 ```
 
 The following methods install the database into the home directory, which a
@@ -51,7 +51,7 @@ For a development build with assertions and debug symbols, use the `devel`
 target of the `gpAux` build system.
 
 ```sh
-make devel -C gpAux GPROOT="$HOME" DEVPATH="$HOME/greengage-db-devel" PARALLEL_MAKE_OPTS=-j8
+make devel -C gpAux DEVPATH="$HOME/greengage-db-devel" PARALLEL_MAKE_OPTS=-j8
 ```
 
 For a release build, use the `dist` target.
@@ -68,12 +68,12 @@ make -j8
 make -j8 install
 ```
 
-The `gpAux` targets use `$GPROOT/greengage-db-devel` as the configure prefix, so
-`DEVPATH` must name the same directory. The `devel` target removes `DEVPATH`
-before it builds. It also keeps an earlier configuration, so `GPROOT` can only
-be changed after `make distclean`. Both targets append linker flags to
-`src/pl/plpython/Makefile` and `src/pl/plperl/GNUmakefile`, and `git status`
-will show those tracked files as modified.
+The `devel` target uses `DEVPATH` as its configure prefix. When it runs
+`configure`, it first removes the installation directory. It reuses an existing
+configuration, so run `make distclean` before changing `DEVPATH`. The `dist`
+target uses `$GPROOT/greengage-db-devel` as its configure prefix. Both targets
+append linker flags to `src/pl/plpython/Makefile` and `src/pl/plperl/GNUmakefile`,
+and `git status` will show those tracked files as modified.
 
 Start the demo cluster after the installation.
 
@@ -157,7 +157,7 @@ targets take it through `CONFIGURE_FLAGS`.
 make distclean
 
 # Build with the gpAux system
-CONFIGURE_FLAGS=--disable-orca make devel -C gpAux GPROOT="$HOME" DEVPATH="$HOME/greengage-db-devel" PARALLEL_MAKE_OPTS=-j8
+CONFIGURE_FLAGS=--disable-orca make devel -C gpAux DEVPATH="$HOME/greengage-db-devel" PARALLEL_MAKE_OPTS=-j8
 
 # Or configure directly
 ./configure --disable-orca --with-perl --with-python --with-libxml --prefix="$HOME/greengage-db-devel"

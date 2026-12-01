@@ -8,11 +8,7 @@
 
 ## For Ubuntu 22.04 and 24.04:
 
-- Install Dependencies
-  When you run the README.Ubuntu.bash script for dependencies, you will be asked to configure realm for kerberos.
-  You can enter any realm, since this is just for testing, and during testing, it will reconfigure a local server/client.
-  If you want to skip this manual configuration, use:
-  `export DEBIAN_FRONTEND=noninteractive`
+- Install dependencies.
 
   ```bash
   sudo ./README.Ubuntu.bash
@@ -49,8 +45,10 @@
   These settings are enough for the demo cluster on a workstation. Dedicated
   database hosts need additional settings for memory overcommit and the
   process limit. They are described in the installation guide on
-  [docs.greengagedb.org](https://docs.greengagedb.org). Most evidently:
-  ```bash
+  [docs.greengagedb.org](https://docs.greengagedb.org). For memory overcommit,
+  add these entries to `/etc/sysctl.d/90-greengage.conf`:
+
+  ```ini
   vm.overcommit_memory = 2
   vm.overcommit_ratio = 95
   ```
