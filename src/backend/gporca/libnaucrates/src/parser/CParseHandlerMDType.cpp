@@ -259,11 +259,23 @@ CParseHandlerMDType::ParseMdid(const XMLCh *element_local_name,
 		{
 			token_type = mdidmapelem.m_edxltoken;
 			token_mdid = mdidmapelem.m_token_mdid;
+			break;
 		}
 	}
 
-	GPOS_ASSERT(EdxltokenSentinel != token_type);
-	GPOS_ASSERT(nullptr != token_mdid);
+	/*
+	 * An unknown child element of dxl:Type is a malformed document, not
+	 * a programming error: the document's element names cannot be
+	 * trusted, and GPOS_ASSERT compiles out in release builds, leaving
+	 * token_mdid unchecked before the dereference below.
+	 */
+	if (EdxltokenSentinel == token_type || nullptr == token_mdid)
+	{
+		CWStringDynamic *str = CDXLUtils::CreateDynamicStringFromXMLChArray(
+			m_parse_handler_mgr->GetDXLMemoryManager(), element_local_name);
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+	}
 
 	if (m_mdid_min_op == *token_mdid || m_mdid_max_op == *token_mdid ||
 		m_mdid_avg_op == *token_mdid || m_mdid_sum_op == *token_mdid ||
@@ -288,6 +300,11 @@ CParseHandlerMDType::ParseMdid(const XMLCh *element_local_name,
 BOOL
 CParseHandlerMDType::IsBuiltInType(const IMDId *mdid)
 {
+	if (nullptr == mdid)
+	{
+		return false;
+	}
+
 	if (IMDId::EmdidGeneral != mdid->MdidType())
 	{
 		return false;
@@ -368,23 +385,68 @@ CParseHandlerMDType::EndElement(const XMLCh *const,	 // element_uri,
 				{
 					m_part_opfamily->AddRef();
 				}
-				m_mdid_eq_op->AddRef();
-				m_mdid_neq_op->AddRef();
-				m_mdid_lt_op->AddRef();
-				m_mdid_lteq_op->AddRef();
-				m_mdid_gt_op->AddRef();
-				m_mdid_gteq_op->AddRef();
-				m_mdid_cmp_op->AddRef();
-				m_mdid_min_op->AddRef();
-				m_mdid_max_op->AddRef();
-				m_mdid_avg_op->AddRef();
-				m_mdid_sum_op->AddRef();
-				m_mdid_count_op->AddRef();
+				/*
+				 * A dxl:Type element may omit any of these children, so
+				 * the corresponding mdid members may still be nullptr
+				 * here; AddRef() on a null IMDId is a null dereference.
+				 * Guard each one, as m_mdid_base_rel already was.
+				 */
+				if (nullptr != m_mdid_eq_op)
+				{
+					m_mdid_eq_op->AddRef();
+				}
+				if (nullptr != m_mdid_neq_op)
+				{
+					m_mdid_neq_op->AddRef();
+				}
+				if (nullptr != m_mdid_lt_op)
+				{
+					m_mdid_lt_op->AddRef();
+				}
+				if (nullptr != m_mdid_lteq_op)
+				{
+					m_mdid_lteq_op->AddRef();
+				}
+				if (nullptr != m_mdid_gt_op)
+				{
+					m_mdid_gt_op->AddRef();
+				}
+				if (nullptr != m_mdid_gteq_op)
+				{
+					m_mdid_gteq_op->AddRef();
+				}
+				if (nullptr != m_mdid_cmp_op)
+				{
+					m_mdid_cmp_op->AddRef();
+				}
+				if (nullptr != m_mdid_min_op)
+				{
+					m_mdid_min_op->AddRef();
+				}
+				if (nullptr != m_mdid_max_op)
+				{
+					m_mdid_max_op->AddRef();
+				}
+				if (nullptr != m_mdid_avg_op)
+				{
+					m_mdid_avg_op->AddRef();
+				}
+				if (nullptr != m_mdid_sum_op)
+				{
+					m_mdid_sum_op->AddRef();
+				}
+				if (nullptr != m_mdid_count_op)
+				{
+					m_mdid_count_op->AddRef();
+				}
 				if (nullptr != m_mdid_base_rel)
 				{
 					m_mdid_base_rel->AddRef();
 				}
-				m_mdid_array_type->AddRef();
+				if (nullptr != m_mdid_array_type)
+				{
+					m_mdid_array_type->AddRef();
+				}
 
 				ULONG length = 0;
 				if (0 < m_type_length)

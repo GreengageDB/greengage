@@ -208,23 +208,58 @@ CParseHandlerOptimizerConfig::EndElement(const XMLCh *const,  // element_uri,
 	GPOS_ASSERT(nullptr == m_optimizer_config);
 	GPOS_ASSERT(MAX_CONFIG_FIELDS >= this->Length());
 
+	/*
+	 * A document that lacks the mandatory config sections (or has them
+	 * reordered) reaches the fixed-position indexing below with too few
+	 * child handlers or with a handler of a different type.  The original
+	 * code guarded this only with GPOS_ASSERT, which compiles out in
+	 * release builds: the fixed-position indexing then reads out of
+	 * bounds and dereferences whatever it finds.  Validate the structure
+	 * for real and raise like any other malformed document.
+	 */
+	if (this->Length() < MAX_CONFIG_FIELDS - 2)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLIncorrectNumberOfChildren,
+				   CDXLTokens::XmlstrToken(EdxltokenOptimizerConfig));
+	}
+
 	CParseHandlerEnumeratorConfig *pphEnumeratorConfig =
 		dynamic_cast<CParseHandlerEnumeratorConfig *>((*this)[0]);
+	if (nullptr == pphEnumeratorConfig)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenEnumeratorConfig));
+	}
 	CEnumeratorConfig *pec = pphEnumeratorConfig->GetEnumeratorCfg();
 	pec->AddRef();
 
 	CParseHandlerStatisticsConfig *pphStatisticsConfig =
 		dynamic_cast<CParseHandlerStatisticsConfig *>((*this)[1]);
+	if (nullptr == pphStatisticsConfig)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenStatisticsConfig));
+	}
 	CStatisticsConfig *stats_config = pphStatisticsConfig->GetStatsConf();
 	stats_config->AddRef();
 
 	CParseHandlerCTEConfig *pphCTEConfig =
 		dynamic_cast<CParseHandlerCTEConfig *>((*this)[2]);
+	if (nullptr == pphCTEConfig)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenCTEConfig));
+	}
 	CCTEConfig *pcteconfig = pphCTEConfig->GetCteConf();
 	pcteconfig->AddRef();
 
 	CParseHandlerWindowOids *pphDefoidsGPDB =
 		dynamic_cast<CParseHandlerWindowOids *>((*this)[3]);
+	if (nullptr == pphDefoidsGPDB)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenWindowOids));
+	}
 	CWindowOids *pwindowoidsGPDB = pphDefoidsGPDB->GetWindowOids();
 	GPOS_ASSERT(nullptr != pwindowoidsGPDB);
 	pwindowoidsGPDB->AddRef();
@@ -244,6 +279,11 @@ CParseHandlerOptimizerConfig::EndElement(const XMLCh *const,  // element_uri,
 	{
 		CParseHandlerCostModel *pphCostModelConfig =
 			dynamic_cast<CParseHandlerCostModel *>((*this)[4]);
+		if (nullptr == pphCostModelConfig)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenCostModelConfig));
+		}
 		pcm = pphCostModelConfig->GetCostModel();
 		GPOS_ASSERT(nullptr != pcm);
 		pcm->AddRef();
@@ -256,6 +296,11 @@ CParseHandlerOptimizerConfig::EndElement(const XMLCh *const,  // element_uri,
 		{
 			CParseHandlerHint *pphHint =
 				dynamic_cast<CParseHandlerHint *>((*this)[5]);
+			if (nullptr == pphHint)
+			{
+				GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+						   CDXLTokens::XmlstrToken(EdxltokenHint));
+			}
 			phint = pphHint->GetHint();
 			GPOS_ASSERT(nullptr != phint);
 			phint->AddRef();
@@ -266,6 +311,11 @@ CParseHandlerOptimizerConfig::EndElement(const XMLCh *const,  // element_uri,
 
 	CParseHandlerPlanHint *pphHint =
 		dynamic_cast<CParseHandlerPlanHint *>((*this)[this->Length() - 2]);
+	if (nullptr == pphHint)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenPlanHint));
+	}
 	CPlanHint *pplanhint = pphHint->GetPlanHint();
 	if (nullptr != pplanhint)
 	{
@@ -277,6 +327,11 @@ CParseHandlerOptimizerConfig::EndElement(const XMLCh *const,  // element_uri,
 
 	CParseHandlerTraceFlags *pphTraceFlags =
 		dynamic_cast<CParseHandlerTraceFlags *>((*this)[this->Length() - 1]);
+	if (nullptr == pphTraceFlags)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenTraceFlags));
+	}
 	pphTraceFlags->GetTraceFlagBitSet()->AddRef();
 	m_pbs = pphTraceFlags->GetTraceFlagBitSet();
 
