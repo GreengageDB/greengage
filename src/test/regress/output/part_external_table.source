@@ -23,6 +23,15 @@
 -- m/DETAIL:  Found \d+ URLs and \d+ primary segments./
 -- s/Found.+//
 --
+-- m/Memory Usage: \d+\w?B/
+-- s/Memory Usage: \d+\w?B/Memory Usage: ###B/
+-- m/Buckets: \d+/
+-- s/Buckets: \d+/Buckets: ###/
+-- m/Batches: \d+/
+-- s/Batches: \d+/Batches: ###/
+-- m/using \d+ of \d+ buckets/
+-- s/using \d+ of \d+ buckets/using ## of ### buckets/
+--
 -- end_matchsubs
 set optimizer_trace_fallback=on;
 create schema part_external_table;
@@ -84,22 +93,24 @@ select * from part where b>10 and a>0;
 create table non_part (a int, b int) distributed by (a);
 insert into non_part values (15,15);
 -- mixed partitions with DPE with multiple dynamic scans, select one partition
-explain (costs off) select * from part, non_part where part.b=non_part.b;
-                             QUERY PLAN                              
----------------------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)
-   ->  Hash Join
+explain (analyze, timing off, costs off, summary off) select * from part, non_part where part.b=non_part.b;
+                                         QUERY PLAN                                          
+---------------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3) (actual rows=1 loops=1)
+   ->  Hash Join (actual rows=1 loops=1)
          Hash Cond: (p1_e.b = non_part.b)
-         ->  Append
+         Extra Text: (seg0)   Hash chain length 1.0 avg, 1 max, using 1 of 1048576 buckets.
+         ->  Append (actual rows=4 loops=1)
                Partition Selectors: $0
-               ->  Foreign Scan on p1_e
-               ->  Foreign Scan on p2_e
-         ->  Hash
-               ->  Partition Selector (selector id: $0)
-                     ->  Broadcast Motion 3:3  (slice2; segments: 3)
-                           ->  Seq Scan on non_part
+               ->  Foreign Scan on p1_e (never executed)
+               ->  Foreign Scan on p2_e (actual rows=4 loops=1)
+         ->  Hash (actual rows=1 loops=1)
+               Buckets: 1048576  Batches: 1  Memory Usage: 8193kB
+               ->  Partition Selector (selector id: $0) (actual rows=1 loops=1)
+                     ->  Broadcast Motion 3:3  (slice2; segments: 3) (actual rows=1 loops=1)
+                           ->  Seq Scan on non_part (actual rows=1 loops=1)
  Optimizer: Postgres-based planner
-(12 rows)
+(14 rows)
 
 select * from part, non_part where part.b=non_part.b;
  a  | b  | a  | b  
@@ -109,22 +120,24 @@ select * from part, non_part where part.b=non_part.b;
 
 insert into non_part values (5,5);
 -- mixed partitions with DPE with multiple dynamic scans, select both partition
-explain (costs off) select * from part, non_part where part.b=non_part.b;
-                             QUERY PLAN                              
----------------------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)
-   ->  Hash Join
+explain (analyze, timing off, costs off, summary off) select * from part, non_part where part.b=non_part.b;
+                                         QUERY PLAN                                          
+---------------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3) (actual rows=2 loops=1)
+   ->  Hash Join (actual rows=2 loops=1)
          Hash Cond: (p1_e.b = non_part.b)
-         ->  Append
+         Extra Text: (seg0)   Hash chain length 1.0 avg, 1 max, using 2 of 1048576 buckets.
+         ->  Append (actual rows=8 loops=1)
                Partition Selectors: $0
-               ->  Foreign Scan on p1_e
-               ->  Foreign Scan on p2_e
-         ->  Hash
-               ->  Partition Selector (selector id: $0)
-                     ->  Broadcast Motion 3:3  (slice2; segments: 3)
-                           ->  Seq Scan on non_part
+               ->  Foreign Scan on p1_e (actual rows=4 loops=1)
+               ->  Foreign Scan on p2_e (actual rows=4 loops=1)
+         ->  Hash (actual rows=2 loops=1)
+               Buckets: 1048576  Batches: 1  Memory Usage: 8193kB
+               ->  Partition Selector (selector id: $0) (actual rows=2 loops=1)
+                     ->  Broadcast Motion 3:3  (slice2; segments: 3) (actual rows=2 loops=1)
+                           ->  Seq Scan on non_part (actual rows=1 loops=1)
  Optimizer: Postgres-based planner
-(12 rows)
+(14 rows)
 
 select * from part, non_part where part.b=non_part.b;
  a  | b  | a  | b  
@@ -256,22 +269,23 @@ select a from part where b<18;
 
 truncate non_part;
 -- mixed partitions with DPE with multiple dynamic scans, select no partitions
-explain (costs off) select * from part, non_part where part.b=non_part.b;
-                       QUERY PLAN                        
----------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)
-   ->  Hash Join
+explain (analyze, timing off, costs off, summary off) select * from part, non_part where part.b=non_part.b;
+                                   QUERY PLAN                                    
+---------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3) (actual rows=0 loops=1)
+   ->  Hash Join (actual rows=0 loops=1)
          Hash Cond: (non_part.b = p1_e.b)
-         ->  Broadcast Motion 3:3  (slice2; segments: 3)
-               ->  Seq Scan on non_part
-         ->  Hash
-               ->  Append
-                     ->  Foreign Scan on p1_e
-                     ->  Foreign Scan on p2_e
-                     ->  Seq Scan on p3
-                     ->  Seq Scan on p4
+         ->  Broadcast Motion 3:3  (slice2; segments: 3) (actual rows=0 loops=1)
+               ->  Seq Scan on non_part (actual rows=0 loops=1)
+         ->  Hash (actual rows=11 loops=1)
+               Buckets: 1048576  Batches: 1  Memory Usage: 8193kB
+               ->  Append (actual rows=11 loops=1)
+                     ->  Foreign Scan on p1_e (actual rows=4 loops=1)
+                     ->  Foreign Scan on p2_e (actual rows=4 loops=1)
+                     ->  Seq Scan on p3 (actual rows=2 loops=1)
+                     ->  Seq Scan on p4 (actual rows=3 loops=1)
  Optimizer: Postgres-based planner
-(12 rows)
+(13 rows)
 
 select * from part, non_part where part.b=non_part.b;
  a | b | a | b 
@@ -280,22 +294,24 @@ select * from part, non_part where part.b=non_part.b;
 
 insert into non_part values (15,15), (32,32);
 -- mixed partitions with DPE with multiple dynamic scans, select one partition from each dynamic scan
-explain (costs off) select * from part, non_part where part.b=non_part.b;
-                       QUERY PLAN                        
----------------------------------------------------------
- Gather Motion 3:1  (slice1; segments: 3)
-   ->  Hash Join
+explain (analyze, timing off, costs off, summary off) select * from part, non_part where part.b=non_part.b;
+                                         QUERY PLAN                                          
+---------------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3) (actual rows=2 loops=1)
+   ->  Hash Join (actual rows=1 loops=1)
          Hash Cond: (non_part.b = p1_e.b)
-         ->  Broadcast Motion 3:3  (slice2; segments: 3)
-               ->  Seq Scan on non_part
-         ->  Hash
-               ->  Append
-                     ->  Foreign Scan on p1_e
-                     ->  Foreign Scan on p2_e
-                     ->  Seq Scan on p3
-                     ->  Seq Scan on p4
+         Extra Text: (seg0)   Hash chain length 1.0 avg, 1 max, using 11 of 1048576 buckets.
+         ->  Broadcast Motion 3:3  (slice2; segments: 3) (actual rows=2 loops=1)
+               ->  Seq Scan on non_part (actual rows=1 loops=1)
+         ->  Hash (actual rows=11 loops=1)
+               Buckets: 1048576  Batches: 1  Memory Usage: 8193kB
+               ->  Append (actual rows=11 loops=1)
+                     ->  Foreign Scan on p1_e (actual rows=4 loops=1)
+                     ->  Foreign Scan on p2_e (actual rows=4 loops=1)
+                     ->  Seq Scan on p3 (actual rows=2 loops=1)
+                     ->  Seq Scan on p4 (actual rows=3 loops=1)
  Optimizer: Postgres-based planner
-(12 rows)
+(14 rows)
 
 select * from part, non_part where part.b=non_part.b;
  a  | b  | a  | b  
@@ -639,6 +655,40 @@ explain select * from part_web where b < 15;
  Optimizer: Postgres-based planner
 (7 rows)
 
+-- Test UnionAll statistics with join pushdown enabled for a mixed table.
+create table remap_pt (a int, b int) distributed by (a)
+    partition by range (b) (start (0) end (20) every (10));
+insert into remap_pt select i, i % 20 from generate_series(1, 100000) i;
+create external table remap_ext (a int, b int)
+    location ('file://@hostname@@abs_srcdir@/data/part3.csv') format 'csv';
+alter table remap_pt attach partition remap_ext for values from (20) to (30);
+NOTICE:  partition constraints are not validated when attaching a readable external table
+analyze remap_pt_1_prt_1;
+analyze remap_pt_1_prt_2;
+create table remap_small (a int, b int) distributed by (a);
+insert into remap_small select i, i from generate_series(1, 1000) i;
+set optimizer_enable_push_join_below_union_all = on;
+set optimizer_join_order = query;
+explain (costs off) select * from remap_pt p join remap_small s on p.b = s.b;
+                             QUERY PLAN                              
+---------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)
+   ->  Hash Join
+         Hash Cond: (p.b = s.b)
+         ->  Append
+               Partition Selectors: $0
+               ->  Seq Scan on remap_pt_1_prt_1 p
+               ->  Seq Scan on remap_pt_1_prt_2 p_1
+               ->  Foreign Scan on remap_ext p_2
+         ->  Hash
+               ->  Partition Selector (selector id: $0)
+                     ->  Broadcast Motion 3:3  (slice2; segments: 3)
+                           ->  Seq Scan on remap_small s
+ Optimizer: Postgres-based planner
+(13 rows)
+
+reset optimizer_join_order;
+reset optimizer_enable_push_join_below_union_all;
 drop table if exists filter_table;
 drop table if exists part_mixed cascade;
 drop table if exists part_stats;
@@ -653,3 +703,4 @@ drop table if exists p_2;
 drop table if exists p_3;
 drop table if exists ft5;
 drop table if exists p3_web;
+drop table if exists remap_pt, remap_small;

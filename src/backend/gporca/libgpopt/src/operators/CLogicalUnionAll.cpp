@@ -197,37 +197,29 @@ CLogicalUnionAll::PstatsDerive(CMemoryPool *mp, CExpressionHandle &exprhdl,
 
 	CReqdPropRelational *prprel =
 		CReqdPropRelational::GetReqdRelationalProps(exprhdl.Prp());
-	CColRefArray *pdrgpcrOutputStats = prprel->PcrsStat()->Pdrgpcr(mp);
-
-	CColRef2dArray *pdrgpdrgpcrInputStats = GPOS_NEW(mp) CColRef2dArray(mp);
-
-	/*
-	 * We iteratively remap the stats columns. Each of the stat columns, which
-	 * are a subset of output columns, is mapped to the corresponding input
-	 * column.
-	 */
+	const CColRefSet *required_cols = prprel->PcrsStat();
+	CColRefArray *pdrgpcrOutputStats = GPOS_NEW(mp) CColRefArray(mp);
 	const ULONG arity = exprhdl.Arity();
-	for (ULONG ul = 0; ul < arity; ul++)
+	CColRef2dArray *pdrgpdrgpcrInputStats =
+		GPOS_NEW(mp) CColRef2dArray(mp, arity);
+	for (ULONG child = 0; child < arity; ++child)
 	{
-		CColRefArray *pdrgpcrChildInput = (*pdrgpdrgpcrInput)[ul];
+		pdrgpdrgpcrInputStats->Append(GPOS_NEW(mp) CColRefArray(mp));
+	}
 
-		// If this child's input colrefs are the same as the output colrefs
-		// (common for user-written UNION ALL and ConstTableGet), skip remapping.
-		// Otherwise (e.g. xforms that synthesize new colrefs like
-		// CXformExpandDynamicGetWithForeignPartitions), remap the stats columns.
-		if (pdrgpcrOutput->Equals(pdrgpcrChildInput))
+	// Keep the output and child statistics columns in the same slot order.
+	for (ULONG i = 0; i < pdrgpcrOutput->Size(); ++i)
+	{
+		CColRef *output_col = (*pdrgpcrOutput)[i];
+		if (!required_cols->FMember(output_col))
 		{
-			pdrgpcrOutputStats->AddRef();
-			pdrgpdrgpcrInputStats->Append(pdrgpcrOutputStats);
+			continue;
 		}
-		else
+		pdrgpcrOutputStats->Append(output_col);
+		for (ULONG child = 0; child < arity; ++child)
 		{
-			UlongToColRefMap *mapping = CUtils::PhmulcrMapping(
-				mp, pdrgpcrOutput, (*pdrgpdrgpcrInput)[ul]);
-			CColRefArray *pdrgpcrInputStats =
-				CUtils::PdrgpcrRemap(mp, pdrgpcrOutputStats, mapping, true);
-			pdrgpdrgpcrInputStats->Append(pdrgpcrInputStats);
-			mapping->Release();
+			const CColRefArray *child_input = (*pdrgpdrgpcrInput)[child];
+			(*pdrgpdrgpcrInputStats)[child]->Append((*child_input)[i]);
 		}
 	}
 
@@ -252,31 +244,24 @@ CLogicalUnionAll::PcrsStat(CMemoryPool *mp,
 						   CExpressionHandle &,	 // exprhdl
 						   CColRefSet *pcrsInput, ULONG child_index) const
 {
-	/*
-	 * We only need compute stats for columns required from parent of UnionAll
-	 * operator. But the output columns of UnionAll are different from it`s 
-	 * children, so we need to remap the stats columns to the corresponding input.
-	 */
 	if (0 == pcrsInput->Size())
 	{
 		pcrsInput->AddRef();
 		return pcrsInput;
 	}
 
-	CColRefSet *pcrsChildInput = (*m_pdrgpcrsInput)[child_index];
-	if (pcrsChildInput->ContainsAll(pcrsInput))
+	GPOS_ASSERT(m_pcrsOutput->ContainsAll(pcrsInput));
+	CColRefSet *child_stats_cols = GPOS_NEW(mp) CColRefSet(mp);
+	CColRefArray *child_input = (*m_pdrgpdrgpcrInput)[child_index];
+	GPOS_ASSERT(child_input->Size() == m_pdrgpcrOutput->Size());
+	for (ULONG i = 0; i < m_pdrgpcrOutput->Size(); ++i)
 	{
-		pcrsInput->AddRef();
-		return pcrsInput;
+		if (pcrsInput->FMember((*m_pdrgpcrOutput)[i]))
+		{
+			child_stats_cols->Include((*child_input)[i]);
+		}
 	}
-	else
-	{
-		UlongToColRefMap *mapping = CUtils::PhmulcrMapping(
-			mp, m_pdrgpcrOutput, (*m_pdrgpdrgpcrInput)[child_index]);
-		CColRefSet *pcrs = CUtils::PcrsRemap(mp, pcrsInput, mapping, true);
-		mapping->Release();
-		return pcrs;
-	}
+	return child_stats_cols;
 }
 
 // EOF
