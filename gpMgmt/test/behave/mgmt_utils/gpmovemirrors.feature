@@ -22,6 +22,21 @@ Feature: Tests for gpmovemirrors
         When the user runs gpmovemirrors with additional args "--invalid-option"
         Then gpmovemirrors should return a return code of 2
 
+    Scenario: gpmovemirrors correctly works with '-d' option
+        Given a standard local demo cluster is created
+        And a gpmovemirrors directory under '/tmp/gpmovemirrors' with mode '0700' is created
+        And a 'good' gpmovemirrors file is created
+        And verify replication slot internal_wal_replication_slot is available on all the segments
+        When the user runs gpmovemirrors with '-d' option
+        Then gpmovemirrors should return a return code of 0
+        And verify the database has mirrors
+        #gpmovemirrors triggers full recovery where old replication slot is dropped and new one is created
+        And verify replication slot internal_wal_replication_slot is available on all the segments
+        And all the segments are running
+        And the segments are synchronized
+        And check segment conf: postgresql.conf
+        And verify that mirrors are recognized after a restart
+
     Scenario: gpmovemirrors can change the location of mirrors within a single host
         Given a standard local demo cluster is created
         And a gpmovemirrors directory under '/tmp/gpmovemirrors' with mode '0700' is created
