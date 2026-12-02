@@ -39,3 +39,8 @@ recreate the table instead.
 temporary partitioned table are written to disk and name in-memory
 relation OIDs; other sessions see them as orphans referencing missing
 relations.  A rework of partition template storage is planned upstream.
+
+**AO segfile placement.**  The first insert into a temporary append-only
+table lands in segfile 1 instead of the reserved segfile 0, so
+`gp_toolkit.__gp_aoseg` reports a different `segno`. Truncation,
+vacuum and compaction are unaffected.
