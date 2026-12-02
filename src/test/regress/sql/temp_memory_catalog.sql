@@ -599,6 +599,30 @@ DROP TABLE tempcat_tt;
 DROP TYPE tempcat_ct;
 RESET gp_enable_temp_memory_catalog;
 
+-- Attaching an index partition of a temporary partitioned index keeps the
+-- inheritance row and the dependencies in memory; detaching removes them,
+-- and the constraints of the detached partition survive.
+SET gp_enable_temp_memory_catalog = on;
+CREATE TEMP TABLE att_t (a int, b int) DISTRIBUTED BY (b, a) PARTITION BY HASH (a, b);
+CREATE TEMP TABLE att_tp (a int, b int, PRIMARY KEY (a, b), UNIQUE (b, a));
+ALTER TABLE att_t ATTACH PARTITION att_tp FOR VALUES WITH (MODULUS 1, REMAINDER 0);
+CREATE UNIQUE INDEX att_t_a_idx ON att_t (a, b);
+ALTER INDEX att_t_a_idx ATTACH PARTITION att_tp_pkey;
+ALTER TABLE att_t DETACH PARTITION att_tp;
+INSERT INTO att_tp VALUES (1, 1);
+DO $$
+BEGIN
+    INSERT INTO att_tp VALUES (1, 1);
+    RAISE EXCEPTION 'the primary key of the detached partition is not enforced';
+EXCEPTION WHEN unique_violation THEN
+    NULL;
+END $$;
+ALTER TABLE att_tp DROP CONSTRAINT att_tp_pkey;
+ALTER TABLE att_tp DROP CONSTRAINT att_tp_b_a_key;
+DROP TABLE att_tp;
+DROP TABLE att_t;
+RESET gp_enable_temp_memory_catalog;
+
 -- Triggers and rules must fire in name order regardless of creation order.
 SET gp_enable_temp_memory_catalog = on;
 CREATE FUNCTION trig_note() RETURNS trigger LANGUAGE plpgsql AS

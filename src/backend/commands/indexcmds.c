@@ -4363,6 +4363,13 @@ IndexSetParentIndex(Relation partitionIdx, Oid parentOid)
 							  NULL, 2, key);
 	tuple = systable_getnext(scan);
 
+	/*
+	 * The pg_inherits row and the PARTITION dependencies of a virtual index
+	 * belong to the in-memory catalog together with the index itself.
+	 */
+	BEGIN_TEMP_TABLE_SCOPE(partitionIdx->rd_rel->relpersistence == RELPERSISTENCE_TEMP &&
+						   tempcat_relation_is_virtual(partRelid));
+
 	if (!HeapTupleIsValid(tuple))
 	{
 		if (parentOid == InvalidOid)
@@ -4459,6 +4466,8 @@ IndexSetParentIndex(Relation partitionIdx, Oid parentOid)
 		/* make our updates visible */
 		CommandCounterIncrement();
 	}
+
+	END_TEMP_TABLE_SCOPE();
 }
 
 /*
