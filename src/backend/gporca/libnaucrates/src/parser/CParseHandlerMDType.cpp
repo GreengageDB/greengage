@@ -82,23 +82,29 @@ CParseHandlerMDType::CParseHandlerMDType(
 //---------------------------------------------------------------------------
 CParseHandlerMDType::~CParseHandlerMDType()
 {
-	m_mdid->Release();
+	/*
+	 * Release every mdid member through SafeRelease: any of them may
+	 * still be nullptr when the corresponding dxl:Type child attribute
+	 * was omitted (or parsing was aborted midway), and Release() on a
+	 * null pointer is a null dereference.
+	 */
+	CRefCount::SafeRelease(m_mdid);
 	CRefCount::SafeRelease(m_distr_opfamily);
 	CRefCount::SafeRelease(m_legacy_distr_opfamily);
 	CRefCount::SafeRelease(m_part_opfamily);
-	m_mdid_eq_op->Release();
-	m_mdid_neq_op->Release();
-	m_mdid_lt_op->Release();
-	m_mdid_lteq_op->Release();
-	m_mdid_gt_op->Release();
-	m_mdid_gteq_op->Release();
-	m_mdid_cmp_op->Release();
-	m_mdid_array_type->Release();
-	m_mdid_min_op->Release();
-	m_mdid_max_op->Release();
-	m_mdid_avg_op->Release();
-	m_mdid_sum_op->Release();
-	m_mdid_count_op->Release();
+	CRefCount::SafeRelease(m_mdid_eq_op);
+	CRefCount::SafeRelease(m_mdid_neq_op);
+	CRefCount::SafeRelease(m_mdid_lt_op);
+	CRefCount::SafeRelease(m_mdid_lteq_op);
+	CRefCount::SafeRelease(m_mdid_gt_op);
+	CRefCount::SafeRelease(m_mdid_gteq_op);
+	CRefCount::SafeRelease(m_mdid_cmp_op);
+	CRefCount::SafeRelease(m_mdid_array_type);
+	CRefCount::SafeRelease(m_mdid_min_op);
+	CRefCount::SafeRelease(m_mdid_max_op);
+	CRefCount::SafeRelease(m_mdid_avg_op);
+	CRefCount::SafeRelease(m_mdid_sum_op);
+	CRefCount::SafeRelease(m_mdid_count_op);
 	CRefCount::SafeRelease(m_mdid_base_rel);
 }
 
