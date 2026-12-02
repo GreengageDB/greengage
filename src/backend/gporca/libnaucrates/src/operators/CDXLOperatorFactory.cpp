@@ -3242,8 +3242,23 @@ CDXLOperatorFactory::ExtractConvertStrToDirectionedJoinNode(
 				// hint has finished
 				//
 				// Example: "(T1 (T2 T3))"
+				// an unbalanced hint string leaves fewer than two entries
+				// on the stack; top() on an empty stack is undefined, so
+				// reject the malformed hint before popping.
+				if (s.empty())
+				{
+					GPOS_RAISE(gpdxl::ExmaDXL,
+							   gpdxl::ExmiDXLInvalidAttributeValue,
+							   "unbalanced directed join hint");
+				}
 				CJoinHint::JoinNode *right = s.top();
 				s.pop();
+				if (s.empty())
+				{
+					GPOS_RAISE(gpdxl::ExmaDXL,
+							   gpdxl::ExmiDXLInvalidAttributeValue,
+							   "unbalanced directed join hint");
+				}
 				CJoinHint::JoinNode *left = s.top();
 				s.pop();
 

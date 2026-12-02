@@ -77,8 +77,17 @@ CParseHandlerMetadataIdList::StartElement(const XMLCh *const,  // element_uri,
 			 XMLString::compareString(CDXLTokens::XmlstrToken(EdxltokenIndex),
 									  element_local_name))
 	{
-		// index metadata id: array must be initialized already
-		GPOS_ASSERT(nullptr != m_mdid_array);
+		// metadata id array must be initialized already by a list-type
+		// element; otherwise this metadata id arrives out of structure
+		if (nullptr == m_mdid_array)
+		{
+			CWStringDynamic *str =
+				CDXLUtils::CreateDynamicStringFromXMLChArray(
+					m_parse_handler_mgr->GetDXLMemoryManager(),
+					element_local_name);
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+		}
 
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
@@ -90,7 +99,17 @@ CParseHandlerMetadataIdList::StartElement(const XMLCh *const,  // element_uri,
 					  element_local_name))
 	{
 		// partition metadata id: array must be initialized already
-		GPOS_ASSERT(nullptr != m_mdid_array);
+		// metadata id array must be initialized already by a list-type
+		// element; otherwise this metadata id arrives out of structure
+		if (nullptr == m_mdid_array)
+		{
+			CWStringDynamic *str =
+				CDXLUtils::CreateDynamicStringFromXMLChArray(
+					m_parse_handler_mgr->GetDXLMemoryManager(),
+					element_local_name);
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+		}
 
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
@@ -102,7 +121,17 @@ CParseHandlerMetadataIdList::StartElement(const XMLCh *const,  // element_uri,
 					  element_local_name))
 	{
 		// check constraint metadata id: array must be initialized already
-		GPOS_ASSERT(nullptr != m_mdid_array);
+		// metadata id array must be initialized already by a list-type
+		// element; otherwise this metadata id arrives out of structure
+		if (nullptr == m_mdid_array)
+		{
+			CWStringDynamic *str =
+				CDXLUtils::CreateDynamicStringFromXMLChArray(
+					m_parse_handler_mgr->GetDXLMemoryManager(),
+					element_local_name);
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+		}
 
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
@@ -114,7 +143,17 @@ CParseHandlerMetadataIdList::StartElement(const XMLCh *const,  // element_uri,
 					  element_local_name))
 	{
 		// opfamily metadata id: array must be initialized already
-		GPOS_ASSERT(nullptr != m_mdid_array);
+		// metadata id array must be initialized already by a list-type
+		// element; otherwise this metadata id arrives out of structure
+		if (nullptr == m_mdid_array)
+		{
+			CWStringDynamic *str =
+				CDXLUtils::CreateDynamicStringFromXMLChArray(
+					m_parse_handler_mgr->GetDXLMemoryManager(),
+					element_local_name);
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+		}
 
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
@@ -126,7 +165,17 @@ CParseHandlerMetadataIdList::StartElement(const XMLCh *const,  // element_uri,
 					  element_local_name))
 	{
 		// distr opfamily metadata id: array must be initialized already
-		GPOS_ASSERT(nullptr != m_mdid_array);
+		// metadata id array must be initialized already by a list-type
+		// element; otherwise this metadata id arrives out of structure
+		if (nullptr == m_mdid_array)
+		{
+			CWStringDynamic *str =
+				CDXLUtils::CreateDynamicStringFromXMLChArray(
+					m_parse_handler_mgr->GetDXLMemoryManager(),
+					element_local_name);
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+		}
 
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
@@ -138,7 +187,17 @@ CParseHandlerMetadataIdList::StartElement(const XMLCh *const,  // element_uri,
 					  element_local_name))
 	{
 		// distr opclass metadata id: array must be initialized already
-		GPOS_ASSERT(nullptr != m_mdid_array);
+		// metadata id array must be initialized already by a list-type
+		// element; otherwise this metadata id arrives out of structure
+		if (nullptr == m_mdid_array)
+		{
+			CWStringDynamic *str =
+				CDXLUtils::CreateDynamicStringFromXMLChArray(
+					m_parse_handler_mgr->GetDXLMemoryManager(),
+					element_local_name);
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+		}
 
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
@@ -185,7 +244,17 @@ CParseHandlerMetadataIdList::EndElement(const XMLCh *const,	 // element_uri,
 				 element_local_name))
 	{
 		// end the index or partition metadata id list
-		GPOS_ASSERT(nullptr != m_mdid_array);
+		// metadata id array must be initialized already by a list-type
+		// element; otherwise this metadata id arrives out of structure
+		if (nullptr == m_mdid_array)
+		{
+			CWStringDynamic *str =
+				CDXLUtils::CreateDynamicStringFromXMLChArray(
+					m_parse_handler_mgr->GetDXLMemoryManager(),
+					element_local_name);
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+		}
 
 		// deactivate handler
 		m_parse_handler_mgr->DeactivateHandler();
