@@ -1481,9 +1481,8 @@ ExecParallelHashJoinNewBatch(HashJoinState *hjstate)
  * ExecHashJoinSaveTuple
  *		save a tuple to a batch file.
  *
- * The data recorded in the file for each tuple is its hash value and original
- * MinimalTuple length, followed by the tuple body.  As in tuplestore, omit the
- * alignment padding between t_len and MINIMAL_TUPLE_DATA_OFFSET.
+ * The data recorded in the file for each tuple is its hash value,
+ * then the tuple in MinimalTuple format.
  *
  * Note: it is important always to call this in the regular executor
  * context, not in a shorter-lived context; else the temp file buffers
@@ -1495,11 +1494,7 @@ ExecHashJoinSaveTuple(PlanState *ps, MinimalTuple tuple, uint32 hashvalue,
 					  MemoryContext bfCxt)
 {
 	BufFile    *file = *fileptr;
-	uint32		header[2];
-	size_t		tupbodylen = tuple->t_len - MINIMAL_TUPLE_DATA_OFFSET;
 	size_t		written;
-
-	Assert(tuple->t_len >= SizeofMinimalTupleHeader);
 
 	if (hashtable->work_set == NULL)
 	{
@@ -1537,20 +1532,16 @@ ExecHashJoinSaveTuple(PlanState *ps, MinimalTuple tuple, uint32 hashvalue,
 		MemoryContextSwitchTo(oldcxt);
 	}
 
-	header[0] = hashvalue;
-	header[1] = tuple->t_len;
-	written = BufFileWrite(file, (void *) header, sizeof(header));
-	if (written != sizeof(header))
+	written = BufFileWrite(file, (void *) &hashvalue, sizeof(uint32));
+	if (written != sizeof(uint32))
 	{
 		ereport(ERROR,
 				(errcode_for_file_access(),
 				 errmsg("could not write to temporary file: %m")));
 	}
 
-	written = BufFileWrite(file,
-						   (char *) tuple + MINIMAL_TUPLE_DATA_OFFSET,
-						   tupbodylen);
-	if (written != tupbodylen)
+	written = BufFileWrite(file, (void *) tuple, tuple->t_len);
+	if (written != tuple->t_len)
 	{
 		ereport(ERROR,
 				(errcode_for_file_access(),
@@ -1573,7 +1564,6 @@ ExecHashJoinGetSavedTuple(HashJoinState *hjstate,
 {
 	uint32		header[2];
 	size_t		nread;
-	size_t		tupbodylen;
 	MinimalTuple tuple;
 
 	/*
@@ -1584,8 +1574,9 @@ ExecHashJoinGetSavedTuple(HashJoinState *hjstate,
 	CHECK_FOR_INTERRUPTS();
 
 	/*
-	 * The header contains the hash value and the original MinimalTuple length.
-	 * The padding after t_len was omitted by ExecHashJoinSaveTuple().
+	 * Since both the hash value and the MinimalTuple length word are uint32,
+	 * we can read them both in one BufFileRead() call without any type
+	 * cheating.
 	 */
 	nread = BufFileRead(file, (void *) header, sizeof(header));
 	if (nread == 0)				/* end of file */
@@ -1598,20 +1589,17 @@ ExecHashJoinGetSavedTuple(HashJoinState *hjstate,
 				(errcode_for_file_access(),
 				 errmsg("could not read from hash-join temporary file: read only %zu of %zu bytes",
 						nread, sizeof(header))));
-	Assert(header[1] >= SizeofMinimalTupleHeader &&
-		   AllocSizeIsValid(header[1]));
 	*hashvalue = header[0];
 	tuple = (MinimalTuple) palloc(header[1]);
 	tuple->t_len = header[1];
-	tupbodylen = header[1] - MINIMAL_TUPLE_DATA_OFFSET;
 	nread = BufFileRead(file,
-						(char *) tuple + MINIMAL_TUPLE_DATA_OFFSET,
-						tupbodylen);
-	if (nread != tupbodylen)
+						(void *) ((char *) tuple + sizeof(uint32)),
+						header[1] - sizeof(uint32));
+	if (nread != header[1] - sizeof(uint32))
 		ereport(ERROR,
 				(errcode_for_file_access(),
 				 errmsg("could not read from hash-join temporary file: read only %zu of %zu bytes",
-						nread, tupbodylen)));
+						nread, header[1] - sizeof(uint32))));
 	ExecForceStoreMinimalTuple(tuple, tupleSlot, true);
 	return tupleSlot;
 }

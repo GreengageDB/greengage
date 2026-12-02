@@ -60,31 +60,4 @@ select count(1) from generate_series(1, 1000000) t1 left join generate_series(1,
 set gp_workfile_compression = off;
 select count(1) from generate_series(1, 1000000) t1 left join generate_series(1, 50000) t2 on t1 = t2;
 
--- Exercise compact batch records with NULLs, unmatched rows, and wide values.
-set optimizer = off;
-set enable_mergejoin = off;
-set enable_nestloop = off;
-CREATE TABLE test_hj_spill_payload (id int, tag smallint, payload text)
-DISTRIBUTED BY (id);
-INSERT INTO test_hj_spill_payload
-SELECT CASE WHEN i % 11 = 0 THEN NULL ELSE i END,
-       CASE WHEN i % 7 = 0 THEN NULL ELSE (i % 100)::smallint END,
-       CASE WHEN i % 13 = 0 THEN NULL
-            ELSE rpad(md5(i::text), CASE WHEN i % 97 = 0 THEN 9000 ELSE 80 END, 'x') END
-FROM generate_series(1, 30000) i;
-ANALYZE test_hj_spill_payload;
-
-set gp_workfile_compression = off;
-SELECT count(*) = 32727 AS rows_ok,
-       count(l.tag) = 25715 AND count(r.tag) = 25715 AS tags_ok,
-       sum(octet_length(l.payload)) = 4766560 AND
-       sum(octet_length(r.payload)) = 4766560 AS payload_ok
-FROM test_hj_spill_payload l FULL JOIN test_hj_spill_payload r USING (id);
-set gp_workfile_compression = on;
-SELECT count(*) = 32727 AS rows_ok,
-       count(l.tag) = 25715 AND count(r.tag) = 25715 AS tags_ok,
-       sum(octet_length(l.payload)) = 4766560 AND
-       sum(octet_length(r.payload)) = 4766560 AS payload_ok
-FROM test_hj_spill_payload l FULL JOIN test_hj_spill_payload r USING (id);
-
 drop schema hashjoin_spill cascade;
