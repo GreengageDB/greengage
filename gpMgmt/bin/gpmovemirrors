@@ -340,10 +340,10 @@ try:
     Our child gprecoverseg could do it on its own, but
     let's give the error right away.
     """
-    otherpid, other_lock_path, abs_other_lock_path = simple_main_check_other_locks([GPRECOVERSEG_LOCK_PATH], GPRECOVERSEG_GPMOVEMIRRORS_PID_VAR)
+    otherpid, other_lock_path, abs_other_lock_dir = simple_main_check_other_locks([GPRECOVERSEG_LOCK_PATH], GPRECOVERSEG_GPMOVEMIRRORS_PID_VAR)
     if otherpid is not None:
         logger.error("Lockfile %s indicates that an instance of another conflicting utility is already running with PID %s" % (other_lock_path, otherpid))
-        logger.error("If this is not the case, remove the lockfile directory at %s" % (abs_other_lock_path))
+        logger.error("If this is not the case, remove the lockfile directory at %s" % (abs_other_lock_dir))
         sml.release()
         sys.exit(1)
 

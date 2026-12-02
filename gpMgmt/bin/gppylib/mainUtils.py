@@ -274,7 +274,8 @@ def simple_main_check_other_locks(other_lock_paths, parentpidvar):
             parents.append(int(parent))
 
     for other_lock_path in other_lock_paths:
-        abs_other_lock_path = os.path.join(gp.get_coordinatordatadir(), other_lock_path, "PID")
+        abs_other_lock_dir = os.path.join(gp.get_coordinatordatadir(), other_lock_path)
+        abs_other_lock_path = os.path.join(abs_other_lock_dir, "PID")
         try:
             with open(abs_other_lock_path) as pidfile:
                 pid = int(pidfile.read())
@@ -292,7 +293,7 @@ def simple_main_check_other_locks(other_lock_paths, parentpidvar):
         if parent_is_found:
             continue # Lock is held by one of our parents
 
-        return pid, other_lock_path, abs_other_lock_path
+        return pid, other_lock_path, abs_other_lock_dir
 
     return None, None, None
 
@@ -352,10 +353,10 @@ def simple_main_internal(createOptionParserFn, createCommandFn, mainOptions):
         if 'otherpidlockpaths' in mainOptions:
             other_lock_paths = mainOptions.get("otherpidlockpaths", None)
             parentpidvar = mainOptions.get("parentpidvar", None)
-            otherpid, other_lock_path, abs_other_lock_path = simple_main_check_other_locks(other_lock_paths, parentpidvar)
+            otherpid, other_lock_path, abs_other_lock_dir = simple_main_check_other_locks(other_lock_paths, parentpidvar)
             if otherpid is not None:
                 logger.error("Lockfile %s indicates that an instance of another conflicting utility is already running with PID %s" % (other_lock_path, otherpid))
-                logger.error("If this is not the case, remove the lockfile directory at %s" % (abs_other_lock_path))
+                logger.error("If this is not the case, remove the lockfile directory at %s" % (abs_other_lock_dir))
                 if sml is not None:
                     sml.release()
                 return
