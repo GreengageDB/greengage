@@ -263,6 +263,12 @@ readerApplyLocalTempcat(void)
 	/* Count the version only once loaded; a failure retries next time. */
 	ReaderLastTempcatVersion = ReaderTempcatPendingVersion;
 	ReaderTempcatPendingVersion = 0;
+	/*
+	 * A catalog snapshot cached before the rows arrived has a curcid older
+	 * than them and than the writer's catalog rows of this transaction, and
+	 * would hide relations the writer created in it.
+	 */
+	InvalidateCatalogSnapshot();
 
 	ereport((Debug_print_full_dtm ? LOG : DEBUG5),
 			(errmsg("readerApplyLocalTempcat: deserialized tempcat, version=%lu",
