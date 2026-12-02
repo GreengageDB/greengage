@@ -264,10 +264,9 @@ CParseHandlerMDType::ParseMdid(const XMLCh *element_local_name,
 	}
 
 	/*
-	 * An unknown child element of dxl:Type is a malformed document, not
-	 * a programming error: the document's element names cannot be
-	 * trusted, and GPOS_ASSERT compiles out in release builds, leaving
-	 * token_mdid unchecked before the dereference below.
+	 * Raise on an unknown child element of dxl:Type.  The rgmdidmap
+	 * loop leaves token_mdid null when nothing matches; the dereference
+	 * below is only valid when a token matched.
 	 */
 	if (EdxltokenSentinel == token_type || nullptr == token_mdid)
 	{
@@ -346,6 +345,18 @@ CParseHandlerMDType::EndElement(const XMLCh *const,	 // element_uri,
 		GPOS_ASSERT(m_mdid->IsValid());
 
 		// TODO:  - Jan 30, 2012; add support for other types of mdids
+
+	/*
+	 * Mdid is a required attribute of dxl:Type; a document that omits
+	 * it or carries an mdid of a different type is rejected here,
+	 * because CastMdid below is only valid for a present GPDB mdid.
+	 */
+		if (nullptr == m_mdid || IMDId::EmdidGeneral != m_mdid->MdidType())
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLMissingAttribute,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(EdxltokenMDType)->GetBuffer());
+		}
 
 		const CMDIdGPDB *pmdidGPDB = CMDIdGPDB::CastMdid(m_mdid);
 
