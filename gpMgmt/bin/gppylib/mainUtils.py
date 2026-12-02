@@ -356,7 +356,8 @@ def simple_main_internal(createOptionParserFn, createCommandFn, mainOptions):
             if otherpid is not None:
                 logger.error("Lockfile %s indicates that an instance of another conflicting utility is already running with PID %s" % (other_lock_path, otherpid))
                 logger.error("If this is not the case, remove the lockfile directory at %s" % (abs_other_lock_path))
-                sml.release()
+                if sml is not None:
+                    sml.release()
                 return
 
     # at this point we have whatever lock we require
