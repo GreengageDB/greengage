@@ -763,17 +763,15 @@ if test "$enable_coverage" = yes; then
 fi
 
 # enable AddressSanitizer if --enable-asan
-ASAN_ORCA_CXXFLAGS=
 if test "$enable_asan" = yes; then
   if test "$GCC" = yes; then
     CFLAGS="$CFLAGS -fsanitize=address -fno-omit-frame-pointer"
     # ASan instrumentation makes the compiler's flow analysis more
-    # conservative, which can trip ORCA's -Werror on maybe-uninitialized.
-    # Keep that a warning -- only for ORCA (the only C++ tree that uses
-    # -Werror), and only if the C++ compiler knows the flag (clang sets
-    # $GCC=yes too but may reject GCC warning names).
-    PGAC_PROG_VARCXX_VARFLAGS_OPT(CXX, ASAN_ORCA_CXXFLAGS,
-                                  [-Wno-error=maybe-uninitialized])
+    # conservative and produces false positive warnings, so GCC advises
+    # against combining sanitizers with -Werror.  The ORCA and gpopt
+    # makefiles put -Werror in front of CXXFLAGS; -Wno-error here comes
+    # later on the compiler command line and overrides them.
+    CXXFLAGS="$CXXFLAGS -fsanitize=address -fno-omit-frame-pointer -Wno-error"
     # The backend links via CXX and shared libraries via LDFLAGS alone,
     # so the runtime must be on the link line everywhere.
     LDFLAGS="$LDFLAGS -fsanitize=address"
@@ -781,7 +779,6 @@ if test "$enable_asan" = yes; then
     AC_MSG_ERROR([--enable-asan is supported only when using GCC or Clang])
   fi
 fi
-AC_SUBST(ASAN_ORCA_CXXFLAGS)
 
 # enable profiling if --enable-profiling
 if test "$enable_profiling" = yes && test "$ac_cv_prog_cc_g" = yes; then
