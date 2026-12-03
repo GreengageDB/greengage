@@ -242,6 +242,16 @@
 /* #define USE_VALGRIND */
 
 /*
+ * With -fsanitize=address (GCC and recent Clang define __SANITIZE_ADDRESS__),
+ * the Valgrind client requests above are mapped to AddressSanitizer
+ * poisoning instead, see utils/memdebug.h.  As with Valgrind, it should be
+ * combined with MEMORY_CONTEXT_CHECKING.
+ */
+#if defined(__SANITIZE_ADDRESS__) && !defined(USE_VALGRIND)
+#define USE_ASAN
+#endif
+
+/*
  * Define this to cause pfree()'d memory to be cleared immediately, to
  * facilitate catching bugs that refer to already-freed values.
  * Right now, this gets defined automatically if --enable-cassert.
@@ -254,9 +264,9 @@
 /*
  * Define this to check memory allocation errors (scribbling on more
  * bytes than were allocated).  Right now, this gets defined
- * automatically if --enable-cassert or USE_VALGRIND.
+ * automatically if --enable-cassert, USE_VALGRIND or USE_ASAN.
  */
-#if defined(USE_ASSERT_CHECKING) || defined(USE_VALGRIND)
+#if defined(USE_ASSERT_CHECKING) || defined(USE_VALGRIND) || defined(USE_ASAN)
 #define MEMORY_CONTEXT_CHECKING
 #endif
 
