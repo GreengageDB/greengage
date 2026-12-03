@@ -1227,14 +1227,6 @@ aocs_gettuple(AOCSScanDesc scan, int64 targrow, TupleTableSlot *slot)
 			}
 		}
 
-		/*
-		 * The column has a current block only if it has read a block header
-		 * from the current segment file, which is not implied by a non-zero
-		 * scan->segrowsprocessed. All rows sampled from this segment file so
-		 * far may have been served from the missing value above, without
-		 * touching the datum stream of a column added by ALTER TABLE ADD
-		 * COLUMN. aocs_getsegment() resets blockRowCount for that reason.
-		 */
 		if (ds->blockRowCount <= 0)
 			; /* haven't read block */
 		else
