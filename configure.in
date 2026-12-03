@@ -702,6 +702,9 @@ if test "$enable_asan" = yes; then
     # The backend links via CXX and shared libraries via LDFLAGS alone,
     # so the runtime must be on the link line everywhere.
     LDFLAGS="$LDFLAGS -fsanitize=address"
+    # Pull the default runtime options out of libpgport into every
+    # executable, see src/port/asan_options.c.
+    LDFLAGS_EX="$LDFLAGS_EX -Wl,-u,pg_asan_options_anchor"
   else
     AC_MSG_ERROR([--enable-asan is supported only when using GCC or Clang])
   fi

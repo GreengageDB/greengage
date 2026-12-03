@@ -6,8 +6,10 @@ OBJS := main.o
 
 all: ifaddrs
 
+# libpgport supplies the default sanitizer options in --enable-asan builds:
+# gpinitstandby runs this over ssh without the Greengage environment
 ifaddrs: $(OBJS)
-	$(CC) $(CFLAGS) $(OBJS) $(LDFLAGS) $(LDFLAGS_EX) -o $@$(X)
+	$(CC) $(CFLAGS) $(OBJS) $(LDFLAGS) $(LDFLAGS_EX) -lpgport -o $@$(X)
 
 install: all installdirs
 	$(INSTALL_PROGRAM) ifaddrs$(X) '$(DESTDIR)$(libexecdir)'/ifaddrs$(X)
