@@ -184,11 +184,11 @@ gpos_exec(gpos_exec_params *params)
 					   CException::ExmiORCAInvalidState);
 		}
 
-		// if no stack start address is passed, use address in current stack frame
+		// if no stack start address is passed, use current stack frame
 		void *pvStackStart = params->stack_start;
 		if (NULL == pvStackStart)
 		{
-			pvStackStart = &pwpm;
+			pvStackStart = __builtin_frame_address(0);
 		}
 
 		// put worker to stack - main thread has id '0'
