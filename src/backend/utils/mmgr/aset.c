@@ -1587,6 +1587,9 @@ AllocSetFreeImpl(MemoryContext context, void *pointer, bool isHeader)
 #endif
 		set->freelist[fidx] = chunk;
                 Assert(chunk->size > 0);
+
+		/* For ASan; Valgrind gets the same from VALGRIND_MEMPOOL_FREE() */
+		VALGRIND_MAKE_MEM_NOACCESS(pointer, chunk->size);
 	}
 }
 
