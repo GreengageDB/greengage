@@ -188,6 +188,17 @@ This workflow ensures that a current database schema dump is available as an
 artifact following successful CI runs on the primary branches `6.x`, `7.x`,
 and `next`.
 
+## ASan Tests Workflow
+
+The `Greengage ASan Tests` workflow runs only on manual dispatch from the
+Actions tab, because an AddressSanitizer build and test run takes hours. It
+builds an image from `ci/Dockerfile.ubuntu` (Ubuntu 24.04) with
+`--enable-asan`, creates the demo cluster and runs `make` in the source tree
+with the `make_test_command` input, by default the main regression suite with
+ORCA. The job fails if any server log, gpinitsystem log or test output
+contains an `ERROR: AddressSanitizer` report, even when the tests themselves
+pass. Logs are uploaded as the `asan_ggdb7_ubuntu24.04` artifact.
+
 ## Configuration
 
 The workflow is parameterized to support flexibility:
