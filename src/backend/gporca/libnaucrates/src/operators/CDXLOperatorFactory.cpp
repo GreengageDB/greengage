@@ -2341,7 +2341,9 @@ CDXLOperatorFactory::MakeMdIdFromStr(CDXLMemoryManager *dxl_memory_manager,
 			break;
 
 		default:
-			GPOS_ASSERT(!"Unrecognized mdid type");
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::GetDXLTokenStr(target_attr)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	remaining_tokens->Release();
@@ -3249,7 +3251,10 @@ CDXLOperatorFactory::ExtractConvertStrToDirectionedJoinNode(
 				{
 					GPOS_RAISE(gpdxl::ExmaDXL,
 							   gpdxl::ExmiDXLInvalidAttributeValue,
-							   "unbalanced directed join hint");
+							   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+								   ->GetBuffer(),
+							   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+								   ->GetBuffer());
 				}
 				CJoinHint::JoinNode *right = s.top();
 				s.pop();
@@ -3257,7 +3262,10 @@ CDXLOperatorFactory::ExtractConvertStrToDirectionedJoinNode(
 				{
 					GPOS_RAISE(gpdxl::ExmaDXL,
 							   gpdxl::ExmiDXLInvalidAttributeValue,
-							   "unbalanced directed join hint");
+							   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+								   ->GetBuffer(),
+							   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+								   ->GetBuffer());
 				}
 				CJoinHint::JoinNode *left = s.top();
 				s.pop();

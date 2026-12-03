@@ -160,6 +160,12 @@ CParseHandlerCostModel::EndElement(const XMLCh *const,	// element_uri,
 		case ICostModel::EcmtSentinel:
 			GPOS_ASSERT(false && "Unexpected cost model type");
 			break;
+		default:
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::GetDXLTokenStr(EdxltokenCostModelType)
+						   ->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(EdxltokenCostModelConfig)
+						   ->GetBuffer());
 	}
 
 	// deactivate handler
