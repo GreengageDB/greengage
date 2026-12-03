@@ -1481,11 +1481,16 @@ InitMotionUDPIFC(int *listenerSocketFd, uint16 *listenerPort)
 
 	/*
 	 * save ourselves some memory: the defaults for thread stack size are
-	 * large (1M+)
+	 * large (1M+).  AddressSanitizer pads every stack frame with redzones,
+	 * so give the thread more room in such builds.
 	 */
 	pthread_attr_init(&t_atts);
 
+#ifdef __SANITIZE_ADDRESS__
+	pthread_attr_setstacksize(&t_atts, Max(PTHREAD_STACK_MIN, (4 * 128 * 1024)));
+#else
 	pthread_attr_setstacksize(&t_atts, Max(PTHREAD_STACK_MIN, (128 * 1024)));
+#endif
 	ic_set_pthread_sigmasks(&pthread_sigs);
 	pthread_err = pthread_create(&ic_control_info.threadHandle, &t_atts, rxThreadFunc, NULL);
 	ic_reset_pthread_sigmasks(&pthread_sigs);
