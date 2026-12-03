@@ -2337,10 +2337,12 @@ ExecPrepareTupleRouting(ModifyTableState *mtstate,
 	}
 
 	/*
-	 * Convert the tuple, if necessary.
+	 * Convert the tuple, if necessary.  GPDB: not for an Orca DELETE, whose
+	 * slot is not a row of the root table: it holds only the columns the plan
+	 * needs and the junk ones that identify the row to delete.
 	 */
 	map = partrouteinfo->pi_RootToPartitionMap;
-	if (map != NULL)
+	if (map != NULL && mtstate->operation != CMD_DELETE)
 	{
 		TupleTableSlot *new_slot = partrouteinfo->pi_PartitionTupleSlot;
 
