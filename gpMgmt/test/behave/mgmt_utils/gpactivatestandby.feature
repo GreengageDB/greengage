@@ -83,7 +83,7 @@ Feature: gpactivatestandby
          When the user runs gpinitstandby with options "-S /tmp/standby_data/"
          Then gpinitstandby should return a return code of 0
           And verify the standby master entries in catalog
-        
+
          When the master goes down
           And the user runs gpactivatestandby with options "-d /tmp/standby_data/"
          Then gpactivatestandby should return a return code of 0
