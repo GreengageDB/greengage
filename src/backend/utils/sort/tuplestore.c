@@ -1498,7 +1498,7 @@ tuplestore_gettupleslot_internal(Tuplestorestate *state, bool forward,
 
 bool
 tuplestore_gettupleslot(Tuplestorestate *state, bool forward,
-						   bool copy, TupleTableSlot *slot)
+						bool copy, TupleTableSlot *slot)
 {
 	return tuplestore_gettupleslot_internal(state, forward, copy, slot, false);
 }
@@ -2007,7 +2007,6 @@ readtup_heap_data(Tuplestorestate *state, unsigned int len, MinimalTuple tuple)
 							nread, sizeof(trailinglen))));
 	}
 }
-
 
 /*
  * tuplestore_set_instrument
