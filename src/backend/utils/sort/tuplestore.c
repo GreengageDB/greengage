@@ -376,8 +376,7 @@ static unsigned int getlen(Tuplestorestate *state, bool eofOK);
 static void *copytup_heap(Tuplestorestate *state, void *tup);
 static void writetup_heap(Tuplestorestate *state, void *tup);
 static void *readtup_heap(Tuplestorestate *state, unsigned int len);
-static void
-readtup_heap_data(Tuplestorestate *state, unsigned int len, MinimalTuple tuple);
+static void readtup_heap_data(Tuplestorestate *state, unsigned int len, MinimalTuple tuple);
 static SharedFileSet *attach_shareinput_fileset(dsm_handle handle);
 static SharedFileSet *create_shareinput_fileset(dsm_handle *handle_out);
 
