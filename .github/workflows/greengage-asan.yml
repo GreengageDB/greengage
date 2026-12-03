@@ -1,0 +1,88 @@
+# .github/workflows/greengage-asan.yml
+name: Greengage ASan Tests
+
+# Manual only: an AddressSanitizer build and test run takes hours
+on:
+  workflow_dispatch:
+    inputs:
+      make_test_command:
+        description: 'Arguments to make in the source tree'
+        default: "-k PGOPTIONS='-c optimizer=on' installcheck"
+        type: string
+
+jobs:
+  # Builds its own image with --enable-asan and fails on any AddressSanitizer
+  # report, including ones from tests that otherwise pass
+  asan-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read  # Explicit for default behavior
+      actions: write  # Required for artifact upload
+    env:
+      IMAGE: ggdb7_ubuntu24.04_asan:${{ github.sha }}
+      LOG_NAME: asan_ggdb7_ubuntu24.04
+      MAKE_TEST_COMMAND: ${{ inputs.make_test_command }}
+    steps:
+      - name: Maximize disk space
+        uses: greengagedb/greengage-ci/.github/actions/maximize-disk-space@v24
+
+      - name: Checkout Greengage repo
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0    # Full history for tag resolution
+          fetch-tags: true  # Default 'false'
+          filter: blob:none # without BLOBs
+
+      # Sanitizer runtimes older than LLVM 18 (GCC 13 included) fail to map
+      # their shadow memory with 32 bits of mmap randomization
+      - name: Limit mmap randomization for AddressSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Build image with AddressSanitizer
+        run: |
+          docker build \
+            --build-arg OS_VERSION=24.04 \
+            --build-arg SKIP_UNITTESTS=1 \
+            --build-arg CONFIGURE_FLAGS="--enable-debug-extensions --with-gssapi --enable-cassert --enable-debug --enable-depend --enable-asan" \
+            --tag "$IMAGE" \
+            -f ci/Dockerfile.ubuntu \
+            .
+
+      - name: Tests under AddressSanitizer
+        run: |
+          docker run --name "$LOG_NAME" \
+            -v /mnt/logs:/logs \
+            -e TEST_OS=ubuntu \
+            -e MAKE_TEST_COMMAND \
+            --sysctl 'kernel.sem=500 1024000 200 4096' \
+            "$IMAGE" \
+            /bin/bash -c '
+              bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
+              rc=$?
+              # Reports go to stderr: server logs, gpinitsystem logs, test output
+              dirs="/home/gpadmin/gpAdminLogs
+                    /home/gpadmin/gpdb_src/gpAux/gpdemo/datadirs
+                    /home/gpadmin/gpdb_src/src/test"
+              if grep -rIl "ERROR: AddressSanitizer" $dirs 2>/dev/null; then
+                echo "::error::AddressSanitizer reports found"
+                grep -rIh -A60 "ERROR: AddressSanitizer" $dirs 2>/dev/null | head -n 400
+                rc=1
+              fi
+              exit $rc'
+
+      - name: Collect logs
+        if: always()
+        uses: greengagedb/greengage-ci/.github/actions/collect-logs@v26
+        with:
+          log_path_prefix: asan_ggdb7_ubuntu24.04
+
+      - name: Upload AddressSanitizer artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asan_ggdb7_ubuntu24.04
+          path: /mnt/logs
+          retention-days: 7
+          if-no-files-found: warn  # Warning if no artifacts are found
