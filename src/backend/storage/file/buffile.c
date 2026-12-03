@@ -762,15 +762,24 @@ BufFileReadFromBuffer(BufFile *file, size_t size)
 }
 
 /*
- * Consume a complete record from the buffer of a read-only random-access
- * file. The leading unsigned int length includes itself and the body, but
- * excludes trailer_size bytes. max_record_len limits that leading length.
- * On success, return the body and set *len. The body remains valid until the
- * next operation on the file. On a miss, leave the file position unchanged.
+ * Fast path for cross-slice ShareInputScan readers.
+ *
+ * Handle tuplestore's record framing here so a fully buffered record needs
+ * one BufFile call and one cursor update for its length, body, and optional
+ * trailer. This avoids repeating the file-state and bounds checks on each
+ * tuple while keeping buffer management private to BufFile.
+ *
+ * The file must be read-only and in random-access mode. The leading
+ * unsigned int length includes itself and the body and excludes the
+ * trailer_size bytes at the end. max_record_len bounds the leading length.
+ *
+ * On success, set *len and return the body, which is valid until the next
+ * operation on the file. On a miss, return NULL and leave the file position
+ * unchanged so the caller can use the normal tuplestore read path.
  */
 const void *
-BufFileReadRecordFromBuffer(BufFile *file, size_t trailer_size,
-							size_t max_record_len, unsigned int *len)
+BufFileReadTuplestoreRecordFromBuffer(BufFile *file, size_t trailer_size,
+									  size_t max_record_len, unsigned int *len)
 {
 	const char *record;
 	size_t		available;
@@ -786,7 +795,11 @@ BufFileReadRecordFromBuffer(BufFile *file, size_t trailer_size,
 		return NULL;
 
 	record = file->buffer.data + file->pos;
-	/* A record can start at an unaligned offset. */
+	/*
+	 * Tuplestore writes variable-length records without padding between
+	 * them, so a length word can start at an unaligned address. memcpy()
+	 * copies it into the aligned local without requiring source alignment.
+	 */
 	memcpy(&record_len, record, sizeof(record_len));
 	if (record_len < sizeof(record_len) || record_len > max_record_len ||
 		record_len > available || trailer_size > available - record_len)

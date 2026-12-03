@@ -61,8 +61,10 @@ extern BufFile *BufFileOpenShared(SharedFileSet *fileset, const char *name);
 extern void BufFileDeleteShared(SharedFileSet *fileset, const char *name);
 
 extern void *BufFileReadFromBuffer(BufFile *file, size_t size);
-extern const void *BufFileReadRecordFromBuffer(BufFile *file, size_t trailer_size,
-											  size_t max_record_len, unsigned int *len);
+extern const void *BufFileReadTuplestoreRecordFromBuffer(BufFile *file,
+														 size_t trailer_size,
+														 size_t max_record_len,
+														 unsigned int *len);
 
 extern const char *BufFileGetFilename(BufFile *buffile);
 

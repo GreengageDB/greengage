@@ -1253,8 +1253,8 @@ readtup_buffered(Tuplestorestate *state, TupleTableSlot *slot)
 	Size		tuplen;
 	MinimalTuple tuple;
 
-	body = BufFileReadRecordFromBuffer(state->myfile, trailer_size,
-									   max_record_len, &len);
+	body = BufFileReadTuplestoreRecordFromBuffer(state->myfile, trailer_size,
+												 max_record_len, &len);
 	if (body == NULL)
 		return NULL;
 
