@@ -173,41 +173,42 @@ See [how to enable Python3](src/pl/plpython/README.md) for details.
 
 To hunt memory bugs (out-of-bounds reads/writes, use-after-free, double
 free), build with `--enable-asan`. It instruments C and C++ (including
-GPORCA) alike, puts the sanitizer runtime on every link line, and defaults
-optimization to `-O1`; your own `CFLAGS`/`CXXFLAGS` still override.
+GPORCA) alike, puts the sanitizer runtime on every link line, keeps
+compiler warnings from failing the build, and defaults optimization to
+`-O1`; your own `CFLAGS`/`CXXFLAGS` still override.
 
 ```
 ./configure --enable-asan --enable-debug --enable-cassert --prefix=/usr/local/gpdb-asan
 make -j8 && make -j8 install
 ```
 
-Before creating a cluster or running anything, export the runtime options:
+With `gpAux`, pass `CONFIGURE_FLAGS=--enable-asan`; add `GPDBGOPT=on` to the
+`devel` target to get `-O1` instead of `-O0`.
 
-```
-mkdir -p /tmp/asan
-export ASAN_OPTIONS="detect_leaks=0:log_path=/tmp/asan/asan:abort_on_error=1:disable_coredump=1:print_stacktrace=1"
-export PGCTLTIMEOUT=300
-```
+The build takes care of the runtime setup, so a demo cluster can be created
+as usual:
 
-Notes:
+* Every Greengage executable has
+  `detect_leaks=0:abort_on_error=1:detect_odr_violation=1` built in.
+  Leak checking must stay off: short-lived commands such as
+  `postgres --gp-version` would exit with code 23 and fail `gpinitsystem`.
+  The ODR check is relaxed to globals of different sizes, because the
+  regression test library carries its own copy of libpq globals.
+  These defaults also reach processes that `gpinitsystem` starts over ssh
+  without your environment. `ASAN_OPTIONS` overrides them flag by flag.
+* `make install` writes `$GPHOME/etc/environment.d/50-asan.conf`, which
+  `greengage_path.sh` sources on every host. It preloads the GCC sanitizer
+  runtime, because the management tools load the instrumented libpq into
+  Python through psycopg2, and turns off leak checking for the
+  uninstrumented programs that now run with it.
 
-* `detect_leaks=0` is required: management tools run short-lived
-  `postgres --gp-version`-style commands whose leak-check exit code (23)
-  would otherwise fail `gpinitsystem`/`gpstart`. Leak hunting needs a
-  separately configured LeakSanitizer run.
-* Reports land in `log_path` files (`/tmp/asan/asan.<pid>`), one per
-  aborted process. A test run that "passes" while report files exist has
-  still found bugs — always check the directory.
-* For a single-host demo cluster the exported variables reach the server
-  processes automatically. On multi-host clusters ssh strips the
-  environment; either drop the exports into
-  `$GPHOME/etc/environment.d/50-asan.conf` (sourced by
-  `greengage_path.sh` on every host) or start with
-  `gpstart --wrapper=env --wrapper-args="ASAN_OPTIONS=..."`.
-* Known limitations: the UDP interconnect's receive thread and GPORCA
-  run close to their configured stack budgets under ASan's larger stack
-  frames — for full test runs prefer `gp_interconnect_type=tcp` and the
-  Postgres planner (`optimizer=off`) until those budgets are raised.
+Reports go to standard error, so they end up in the server logs (`log/` and
+`pg_log/` in the data directories) and in test output. Search for
+`ERROR: AddressSanitizer`: a test run that passes may still have found bugs.
+To get one file per process instead, export
+`ASAN_OPTIONS=log_path=/tmp/asan/asan` with an existing directory; it only
+applies to processes that inherit the variable. Instrumented servers start
+slower, so `export PGCTLTIMEOUT=300` helps `pg_ctl`.
 
 ### Building GPDB client tools on Windows
 
