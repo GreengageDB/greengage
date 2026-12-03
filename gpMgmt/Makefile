@@ -36,5 +36,19 @@ install: generate_greengage_path_file
 	    cp -p bin/ext/_posixsubprocess.so $(DESTDIR)$(prefix)/lib/python ; \
 	fi
 
+# With --enable-asan, psycopg2 in the uninstrumented Python loads the
+# instrumented libpq, which aborts unless the sanitizer runtime is preloaded.
+# greengage_path.sh sources this file, also for commands run over ssh.
+# shortcut: the runtime path comes from GCC; Clang builds must edit the file.
+ifeq ($(enable_asan),yes)
+install: install-asan-environment
+
+install-asan-environment:
+	mkdir -p $(DESTDIR)$(prefix)/etc/environment.d
+	printf '%s\n' 'LD_PRELOAD=$(shell $(CC) -print-file-name=libasan.so)' \
+	  'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0}' \
+	  > $(DESTDIR)$(prefix)/etc/environment.d/50-asan.conf
+endif
+
 clean distclean:
 	$(MAKE) -C bin $@
