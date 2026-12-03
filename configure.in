@@ -692,6 +692,13 @@ fi
 # enable AddressSanitizer if --enable-asan
 if test "$enable_asan" = yes; then
   if test "$GCC" = yes; then
+    # The build preloads libasan into the management tools and everything
+    # they run, see gpMgmt/Makefile.  Before GCC 13 libasan deadlocks there
+    # in programs that use gettext, such as ps (llvm/llvm-project#49223).
+    # Clang also defines __GNUC__, but has a runtime of its own.
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([], [@%:@if !defined(__clang__) && __GNUC__ < 13
+choke me
+@%:@endif])], [], [AC_MSG_ERROR([--enable-asan requires GCC 13 or newer: with an older one the management tools hang when they run ps])])
     CFLAGS="$CFLAGS -fsanitize=address -fno-omit-frame-pointer"
     # ASan instrumentation makes the compiler's flow analysis more
     # conservative and produces false positive warnings, so GCC advises
