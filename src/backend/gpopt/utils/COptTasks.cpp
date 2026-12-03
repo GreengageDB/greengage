@@ -231,7 +231,9 @@ COptTasks::Execute(void *(*func)(void *), void *func_arg)
 	gpos_exec_params params;
 	params.func = func;
 	params.arg = func_arg;
-	params.stack_start = &params;
+	// A frame address, not &params: with ASan use-after-return checking
+	// locals live on a heap-allocated fake stack.
+	params.stack_start = __builtin_frame_address(0);
 	params.error_buffer = err_buf;
 	params.error_buffer_size = GPOPT_ERROR_BUFFER_SIZE;
 	params.abort_requested = &abort_flag;
