@@ -1267,6 +1267,9 @@ AllocSetFree(MemoryContext context, void *pointer)
 		chunk->requested_size = 0;
 #endif
 		set->freelist[fidx] = chunk;
+
+		/* For ASan; Valgrind gets the same from VALGRIND_MEMPOOL_FREE() */
+		VALGRIND_MAKE_MEM_NOACCESS(pointer, chunk->size);
 	}
 }
 

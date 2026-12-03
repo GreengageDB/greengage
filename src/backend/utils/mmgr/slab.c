@@ -550,6 +550,12 @@ SlabFree(MemoryContext context, void *pointer)
 			 slab->chunkSize - sizeof(int32));
 #endif
 
+	/*
+	 * For ASan; Valgrind gets the same from VALGRIND_MEMPOOL_FREE().  Readers
+	 * of the freelist index mark it defined first.
+	 */
+	VALGRIND_MAKE_MEM_NOACCESS(pointer, slab->chunkSize);
+
 	/* remove the block from a freelist */
 	dlist_delete(&block->node);
 
