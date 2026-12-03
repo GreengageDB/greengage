@@ -994,6 +994,7 @@ FROM generate_series(1,5) i;
 -----------------------------------------------------------------------------------------------------------------------------------
  WindowAgg
    Output: JSON_OBJECTAGG(i : (('111'::text || (i)::text))::bytea FORMAT JSON WITH UNIQUE KEYS RETURNING text) OVER (?), ((i % 2))
+   Partition By: ((i.i % 2))
    ->  Sort
          Output: ((i % 2)), i
          Sort Key: ((i.i % 2))
@@ -1030,6 +1031,7 @@ FROM generate_series(1,5) i;
 --------------------------------------------------------------------------------------------------------------------------
  WindowAgg
    Output: JSON_ARRAYAGG((('111'::text || (i)::text))::bytea FORMAT JSON NULL ON NULL RETURNING text) OVER (?), ((i % 2))
+   Partition By: ((i.i % 2))
    ->  Sort
          Output: ((i % 2)), i
          Sort Key: ((i.i % 2))
