@@ -132,10 +132,9 @@ CWorker::CheckForAbort(const CHAR *, ULONG)
 BOOL
 CWorker::CheckStackSize(ULONG request) const
 {
-	ULONG_PTR ptr = 0;
-
-	// get current stack size
-	ULONG_PTR size = m_stack_start - (ULONG_PTR) &ptr;
+	// get current stack size; a frame address stays on the real stack even
+	// when ASan moves locals to a fake stack to detect use-after-return
+	ULONG_PTR size = m_stack_start - (ULONG_PTR) __builtin_frame_address(0);
 
 	// check if we have exceeded stack space
 	if (size >= m_stack_size)
