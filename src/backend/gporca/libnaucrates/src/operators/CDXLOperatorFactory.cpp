@@ -3371,6 +3371,16 @@ CDXLOperatorFactory::ExtractConvertStrToNonDirectionedJoinNode(
 		i = j - 1;
 	}
 
+	/* an empty hint string leaves nothing on the stack */
+	if (s.empty())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+					   ->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+					   ->GetBuffer());
+	}
+
 	return s.top();
 }
 
