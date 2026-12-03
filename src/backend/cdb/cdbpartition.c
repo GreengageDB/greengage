@@ -192,10 +192,6 @@ static int atpxPart_validate_spec(
 
 static void atpxSkipper(PartitionNode *pNode, int *skipped);
 
-static List *build_rename_part_recurse(PartitionRule *rule, const char *old_parentname,
-						  const char *new_parentname,
-						  int *skipped);
-
 static PgPartRule *get_pprule_from_ATC(Relation rel, AlterTableCmd *cmd);
 
 static List *get_partition_rules(PartitionNode *pn);
@@ -7693,6 +7689,122 @@ atpxRenameList(PartitionNode *pNode,
 
 	return l1;
 }								/* end atpxRenameList */
+
+/*
+ * Recover CREATE's label from the physical name. Anonymous partitions have
+ * no catalog name: the numeric (or ADD PARTITION's r-prefixed) identifier
+ * survives in the label even when the parent prefix has been shortened.
+ */
+static char *
+partition_rename_label(const char *parent, const char *depth,
+					   const char *relname, const char *parname)
+{
+	const char *marker;
+
+	for (marker = relname; (marker = strstr(marker, "_prt_")) != NULL; marker++)
+	{
+		const char *label = marker + 1;
+		const char *suffix = marker + 5;
+		char	   *expected;
+		bool		matches;
+
+		if (parname && *parname)
+		{
+			size_t		len = strlen(parname);
+
+			if (strncmp(suffix, parname, len) != 0)
+				continue;
+			suffix += len;
+			/* ChooseRelationName may append a positive collision counter. */
+			if (*suffix == '0')
+				continue;
+		}
+		else
+		{
+			if (*suffix == 'r')
+				suffix++;
+			if (!*suffix)
+				continue;
+		}
+
+		if (suffix[strspn(suffix, "0123456789")] != '\0' ||
+			strlen(label) > NAMEDATALEN - 4)
+			continue;
+
+		expected = makeObjectName(parent, depth, label);
+		matches = strcmp(expected, relname) == 0;
+		pfree(expected);
+		if (matches)
+			return parname && *parname ? psprintf("prt_%s", parname) :
+				pstrdup(label);
+	}
+
+	return NULL;
+}
+
+static void
+rename_partition_rule(PartitionRule *rule, const char *depth,
+					  const char *old_parent, const char *new_parent,
+					  ProcessUtilityContext context,
+					  int *renamed, int *skipped)
+{
+	Oid			relid = rule->parchildrelid;
+	Oid			namespaceid = get_rel_namespace(relid);
+	char	   *oldname = get_rel_name(relid);
+	char	   *label;
+	char	   *newname;
+
+	if (!oldname)
+		elog(ERROR, "cache lookup failed for relation %u", relid);
+
+	label = partition_rename_label(old_parent, depth, oldname, rule->parname);
+	if (!label)
+	{
+		(*skipped)++;
+		atpxSkipper(rule->children, skipped);
+		return;
+	}
+
+	newname = ChooseRelationNameForRename(new_parent, depth, label,
+										  namespaceid, relid);
+	if (strcmp(newname, oldname) != 0)
+	{
+		RenameStmt *stmt = makeNode(RenameStmt);
+
+		stmt->renameType = OBJECT_TABLE;
+		stmt->relation = makeRangeVar(get_namespace_name(namespaceid),
+									  oldname, -1);
+		stmt->newname = newname;
+		stmt->bAllowPartn = true;
+		ProcessUtility((Node *) stmt, synthetic_sql, context,
+					   NULL, None_Receiver, NULL);
+		(*renamed)++;
+	}
+
+	RenamePartitionChildren(rule->children, oldname, newname, context,
+								renamed, skipped);
+}
+
+/* Rename each child before choosing the next name so collisions are visible. */
+void
+RenamePartitionChildren(PartitionNode *pNode, const char *old_parent,
+						const char *new_parent, ProcessUtilityContext context,
+						int *renamed, int *skipped)
+{
+	char		depth[NAMEDATALEN];
+	ListCell   *lc;
+
+	if (!pNode)
+		return;
+
+	snprintf(depth, sizeof(depth), "%d", pNode->part->parlevel + 1);
+	foreach(lc, pNode->rules)
+		rename_partition_rule(lfirst(lc), depth, old_parent, new_parent,
+							  context, renamed, skipped);
+	if (pNode->default_part)
+		rename_partition_rule(pNode->default_part, depth, old_parent, new_parent,
+							  context, renamed, skipped);
+}
 
 /* Construct the PgPartRule for a branch of a partitioning hierarchy.
  *
