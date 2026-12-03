@@ -2561,7 +2561,7 @@ CDXLOperatorFactory::GetDatumVal(CDXLMemoryManager *dxl_memory_manager,
 	{
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
 				   CDXLTokens::XmlstrToken(EdxltokenTypeId),
-				   "invalid datum type id");
+				   CDXLTokens::XmlstrToken(target_elem));
 	}
 
 	GPOS_ASSERT(IMDId::EmdidGeneral == mdid->MdidType());
