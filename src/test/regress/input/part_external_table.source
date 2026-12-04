@@ -215,6 +215,29 @@ explain (costs off) select * from part_mixed pm join filter_table ft on pm.b = f
 
 drop table part_mixed cascade;
 
+-- ORCA splits a scan of a partitioned table with external partitions into an
+-- Append (Union All) of a Dynamic Seq Scan and a Dynamic Foreign Scan, giving
+-- every child new column references. When only the heap child's DPE estimate
+-- is used (it shrinks; the foreign child's does not), ORCA re-derives the
+-- Union All statistics. That used to fail the assertion
+-- "nullptr != first_child_histogram" and fall back to the Postgres planner.
+CREATE TABLE part_mixed_dpe (a int, b int) DISTRIBUTED BY (a) PARTITION BY RANGE (b);
+CREATE EXTERNAL TABLE p_dpe_ext (a int, b int) LOCATION ('file://@hostname@@abs_srcdir@/data/part1.csv') FORMAT 'csv';
+ALTER TABLE part_mixed_dpe ATTACH PARTITION p_dpe_ext FOR VALUES FROM (0) TO (10);
+CREATE TABLE p_dpe_heap (a int, b int) DISTRIBUTED BY (a);
+INSERT INTO p_dpe_heap SELECT i, 10 + i % 100 FROM generate_series(1, 1000) i;
+ALTER TABLE part_mixed_dpe ATTACH PARTITION p_dpe_heap FOR VALUES FROM (10) TO (110);
+ANALYZE part_mixed_dpe;
+CREATE TABLE dpe_filter (a int) DISTRIBUTED BY (a);
+INSERT INTO dpe_filter VALUES (5), (11);
+ANALYZE dpe_filter;
+
+explain (costs off) select * from part_mixed_dpe pm join dpe_filter f on pm.b = f.a where pm.a > 0;
+select * from part_mixed_dpe pm join dpe_filter f on pm.b = f.a where pm.a > 0;
+
+drop table part_mixed_dpe;
+drop table dpe_filter;
+
 -- Find a value in the last external partition
 CREATE TABLE part_mixed (a int, b int) PARTITION BY RANGE (b);
 
