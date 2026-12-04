@@ -967,10 +967,10 @@ AllocSetAlloc(MemoryContext context, Size size)
 		VALGRIND_MAKE_MEM_NOACCESS((char *) AllocChunkGetPointer(chunk) + size,
 								   chunk_size - size);
 
+		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
+
 		/* Disallow external access to private part of chunk header. */
 		VALGRIND_MAKE_MEM_NOACCESS(chunk, ALLOCCHUNK_PRIVATE_LEN);
-
-		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
 
 		return AllocChunkGetPointer(chunk);
 	}
@@ -1008,10 +1008,10 @@ AllocSetAlloc(MemoryContext context, Size size)
 		VALGRIND_MAKE_MEM_NOACCESS((char *) AllocChunkGetPointer(chunk) + size,
 								   chunk->size - size);
 
+		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
+
 		/* Disallow external access to private part of chunk header. */
 		VALGRIND_MAKE_MEM_NOACCESS(chunk, ALLOCCHUNK_PRIVATE_LEN);
-
-		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
 
 		return AllocChunkGetPointer(chunk);
 	}
@@ -1171,10 +1171,10 @@ AllocSetAlloc(MemoryContext context, Size size)
 	VALGRIND_MAKE_MEM_NOACCESS((char *) AllocChunkGetPointer(chunk) + size,
 							   chunk_size - size);
 
+	MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
+
 	/* Disallow external access to private part of chunk header. */
 	VALGRIND_MAKE_MEM_NOACCESS(chunk, ALLOCCHUNK_PRIVATE_LEN);
-
-	MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
 
 	return AllocChunkGetPointer(chunk);
 }
@@ -1267,6 +1267,9 @@ AllocSetFree(MemoryContext context, void *pointer)
 		chunk->requested_size = 0;
 #endif
 		set->freelist[fidx] = chunk;
+
+		/* For ASan; Valgrind gets the same from VALGRIND_MEMPOOL_FREE() */
+		VALGRIND_MAKE_MEM_NOACCESS(pointer, chunk->size);
 	}
 }
 

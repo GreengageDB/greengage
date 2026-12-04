@@ -787,6 +787,7 @@ enable_tap_tests
 enable_dtrace
 DTRACEFLAGS
 DTRACE
+enable_asan
 enable_coverage
 GENHTML
 LCOV
@@ -868,6 +869,7 @@ enable_orafce
 enable_debug
 enable_profiling
 enable_coverage
+enable_asan
 enable_dtrace
 enable_tap_tests
 with_blocksize
@@ -1569,6 +1571,7 @@ Optional Features:
   --enable-debug          build with debugging symbols (-g)
   --enable-profiling      build with profiling enabled
   --enable-coverage       build with coverage testing instrumentation
+  --enable-asan           build with AddressSanitizer instrumentation
   --enable-dtrace         build with DTrace support
   --enable-tap-tests      enable TAP tests (requires Perl and IPC::Run)
   --enable-depend         turn on automatic dependency tracking
@@ -3693,6 +3696,34 @@ fi
 
 
 #
+# --enable-asan enables building with AddressSanitizer
+#
+
+
+# Check whether --enable-asan was given.
+if test "${enable_asan+set}" = set; then :
+  enableval=$enable_asan;
+  case $enableval in
+    yes)
+      :
+      ;;
+    no)
+      :
+      ;;
+    *)
+      as_fn_error $? "no argument expected for --enable-asan option" "$LINENO" 5
+      ;;
+  esac
+
+else
+  enable_asan=no
+
+fi
+
+
+
+
+#
 # DTrace
 #
 
@@ -5350,6 +5381,7 @@ unset CXXFLAGS
 # If the user specifies something in the environment, that is used.
 # else:  If the template file set something, that is used.
 # else:  If coverage was enabled, don't set anything.
+# else:  If asan was enabled, we use -O1.
 # else:  If the compiler is GCC, then we use -O3.
 # else:  If the compiler is something else, then we use -O, unless debugging.
 
@@ -5359,6 +5391,9 @@ elif test "${CFLAGS+set}" = set; then
   : # (keep what template set)
 elif test "$enable_coverage" = yes; then
   : # no optimization by default
+elif test "$enable_asan" = yes; then
+  # sanitizer sweet spot: keep stacks honest without crawling
+  CFLAGS="-O1"
 elif test "$GCC" = yes; then
   CFLAGS="-O3"
 else
@@ -5374,6 +5409,8 @@ elif test "${CXXFLAGS+set}" = set; then
   : # (keep what template set)
 elif test "$enable_coverage" = yes; then
   : # no optimization by default
+elif test "$enable_asan" = yes; then
+  CXXFLAGS="-O1"
 elif test "$GCC" = yes; then
   CXXFLAGS="-O3"
 else
@@ -7399,6 +7436,31 @@ if test "$enable_coverage" = yes; then
     CXXFLAGS="$CXXFLAGS -fprofile-arcs -ftest-coverage"
   else
     as_fn_error $? "--enable-coverage is supported only when using GCC" "$LINENO" 5
+  fi
+fi
+
+# enable AddressSanitizer if --enable-asan
+if test "$enable_asan" = yes; then
+  if test "$GCC" = yes; then
+    CFLAGS="$CFLAGS -fsanitize=address -fno-omit-frame-pointer"
+    # ASan instrumentation makes the compiler's flow analysis more
+    # conservative and produces false positive warnings, so GCC advises
+    # against combining sanitizers with -Werror.  The global -Werror below
+    # is skipped for this build; -Wno-error also overrides the -Werror that
+    # the ORCA and gpopt makefiles put in front of CXXFLAGS.
+    CXXFLAGS="$CXXFLAGS -fsanitize=address -fno-omit-frame-pointer -Wno-error"
+    # The backend links via CXX and shared libraries via LDFLAGS alone,
+    # so the runtime must be on the link line everywhere.
+    LDFLAGS="$LDFLAGS -fsanitize=address"
+    # Pull the default runtime options out of libpgport into every
+    # executable, see src/port/asan_options.c.
+    LDFLAGS_EX="$LDFLAGS_EX -Wl,-u,pg_asan_options_anchor"
+    # The programs configure runs, such as the thread test, are
+    # instrumented as well; keep leak checking from failing them.
+    ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
+    export ASAN_OPTIONS
+  else
+    as_fn_error $? "--enable-asan is supported only when using GCC or Clang" "$LINENO" 5
   fi
 fi
 
@@ -21970,7 +22032,7 @@ fi
 # purpose as they run through the conftest programs. So, treating warning as
 # error should be last step after all autoconf checks are performed, otherwise
 # false side-effects happens.
-if test "$GCC" = yes -a "$ICC" = no; then
+if test "$GCC" = yes -a "$ICC" = no -a "$enable_asan" != yes; then
 
 { $as_echo "$as_me:${as_lineno-$LINENO}: checking whether ${CC} supports -Werror, for CFLAGS" >&5
 $as_echo_n "checking whether ${CC} supports -Werror, for CFLAGS... " >&6; }

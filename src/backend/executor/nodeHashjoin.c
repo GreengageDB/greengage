@@ -1670,9 +1670,12 @@ ExecReScanHashJoin(HashJoinState *node)
 				 * If we rescan in the middle of a batch, inner batch file for
 				 * the current batch is actually deleted, its contents only
 				 * present in the hash table. We must spill it to disk to not
-				 * lose it.
+				 * lose it.  curbatch is -1 before the first batch is loaded
+				 * and nbatch after the last one, outside any batch.
 				 */
 				if (node->reuse_hashtable &&
+					hashtable->curbatch >= 0 &&
+					hashtable->curbatch < hashtable->nbatch &&
 					hashtable->innerBatchFile[hashtable->curbatch] == NULL)
 				{
 					SpillCurrentBatch(node);
