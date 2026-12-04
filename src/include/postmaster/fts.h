@@ -39,6 +39,12 @@
  */
 #define FTS_MSG_FORMAT "%s dbid=%d contid=%d"
 
+/*
+ * The parse-width variant for HandleFtsMessage's sscanf: bound the
+ * message-type token to the size of the destination buffer.
+ */
+#define FTS_MSG_FORMAT_SAFE "%99s dbid=%d contid=%d"
+
 #define Natts_fts_message_response 5
 #define Anum_fts_message_response_is_mirror_up 0
 #define Anum_fts_message_response_is_in_sync 1
