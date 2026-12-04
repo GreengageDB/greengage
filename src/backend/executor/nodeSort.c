@@ -100,19 +100,8 @@ ExecSort(PlanState *pstate)
 
 	if (!node->sort_Done)
 	{
-<<<<<<< HEAD
-||||||| c4cc2850f4d
-		Sort	   *plannode = (Sort *) node->ss.ps.plan;
-		PlanState  *outerNode;
-		TupleDesc	tupDesc;
-
-=======
-		Sort	   *plannode = (Sort *) node->ss.ps.plan;
-		PlanState  *outerNode;
-		TupleDesc	tupDesc;
 		int			tuplesortopts = TUPLESORT_NONE;
 
->>>>>>> 2c7ea57e56c
 		SO1_printf("ExecSort: %s\n",
 				   "sorting subplan");
 
