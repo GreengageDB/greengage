@@ -100,7 +100,11 @@ CParseHandlerDirectDispatchInfo::StartElement(
 			 XMLString::compareString(CDXLTokens::XmlstrToken(EdxltokenDatum),
 									  element_local_name))
 	{
-		GPOS_ASSERT(nullptr != m_dxl_datum_array);
+		if (nullptr == m_dxl_datum_array)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenDatum));
+		}
 
 		CDXLDatum *dxl_datum = CDXLOperatorFactory::GetDatumVal(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs,
