@@ -48,6 +48,13 @@ RUN mkdir bin_gpdb
 ENV TARGET_OS=ubuntu \
     OUTPUT_ARTIFACT_DIR=bin_gpdb
 
+# Set to a non-empty value to skip the unit tests (compile_gpdb.bash checks
+# it); AddressSanitizer builds do, because the instrumentation breaks
+# several test binaries and turns -Werror=uninitialized into false
+# positives in them.
+ARG SKIP_UNITTESTS
+ENV SKIP_UNITTESTS=${SKIP_UNITTESTS}
+
 # Compile with running mocking tests
 # Use python3 to compile into GPDB's plpython3u
 RUN test "$(lsb_release -sr)" == "22.04" && export PYTHON3=python3; \

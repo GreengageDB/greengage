@@ -60,6 +60,7 @@ jobs:
         run: |
           docker build \
             --build-arg OS_VERSION=24.04 \
+            --build-arg SKIP_UNITTESTS=1 \
             --build-arg EXTRA_CONFIGURE_FLAGS="--enable-asan" \
             --tag "$IMAGE" \
             -f ci/Dockerfile.ubuntu \
