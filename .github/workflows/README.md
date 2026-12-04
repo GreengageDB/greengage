@@ -108,6 +108,20 @@ uses a composite action to manage package deployment.
 The release workflow is designed to be robust and provide clear feedback when
 issues occur, ensuring that releases are always consistent and reliable.
 
+## ASan Tests Workflow
+
+The `Greengage ASan Tests` workflow runs on pull requests against `6.x` and
+on manual dispatch from the Actions tab, because an AddressSanitizer build
+and test run takes hours. It builds an image from `ci/Dockerfile.ubuntu`
+(Ubuntu 24.04) with `--enable-asan`, creates the demo cluster and runs `make`
+in the source tree with the `make_test_command` input, by default the main
+regression suite with ORCA. The job fails if any server log, gpinitsystem log
+or test output contains an `ERROR: AddressSanitizer` report, even when the
+tests themselves pass — so a red ASan check on a pull request means a memory
+error was found and needs a fix, not a flaky test. A new push to a pull
+request cancels its still-running previous run. Logs are uploaded as the
+`asan_ggdb6_ubuntu24.04` artifact.
+
 ## Configuration
 
 The workflow is parameterized to support flexibility:

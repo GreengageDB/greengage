@@ -318,6 +318,13 @@ fi])
 AC_SUBST(enable_coverage)
 
 #
+# --enable-asan enables building with AddressSanitizer
+#
+PGAC_ARG_BOOL(enable, asan, no,
+              [build with AddressSanitizer instrumentation])
+AC_SUBST(enable_asan)
+
+#
 # DTrace
 #
 PGAC_ARG_BOOL(enable, dtrace, no,
@@ -510,6 +517,7 @@ unset CFLAGS
 # If the user specifies something in the environment, that is used.
 # else:  If the template file set something, that is used.
 # else:  If coverage was enabled, don't set anything.
+# else:  If asan was enabled, we use -O1.
 # else:  If the compiler is GCC, then we use -O3.
 # else:  If the compiler is something else, then we use -O, unless debugging.
 
@@ -519,6 +527,9 @@ elif test "${CFLAGS+set}" = set; then
   : # (keep what template set)
 elif test "$enable_coverage" = yes; then
   : # no optimization by default
+elif test "$enable_asan" = yes; then
+  # sanitizer sweet spot: keep stacks honest without crawling
+  CFLAGS="-O1"
 elif test "$GCC" = yes; then
   CFLAGS="-O3"
 else
@@ -748,6 +759,31 @@ if test "$enable_coverage" = yes; then
     CFLAGS="$CFLAGS -fprofile-arcs -ftest-coverage"
   else
     AC_MSG_ERROR([--enable-coverage is supported only when using GCC])
+  fi
+fi
+
+# enable AddressSanitizer if --enable-asan
+if test "$enable_asan" = yes; then
+  if test "$GCC" = yes; then
+    CFLAGS="$CFLAGS -fsanitize=address -fno-omit-frame-pointer"
+    # ASan instrumentation makes the compiler's flow analysis more
+    # conservative and produces false positive warnings, so GCC advises
+    # against combining sanitizers with -Werror.  The ORCA and gpopt
+    # makefiles put -Werror in front of CXXFLAGS; -Wno-error here comes
+    # later on the compiler command line and overrides them.
+    CXXFLAGS="$CXXFLAGS -fsanitize=address -fno-omit-frame-pointer -Wno-error"
+    # The backend links via CXX and shared libraries via LDFLAGS alone,
+    # so the runtime must be on the link line everywhere.
+    LDFLAGS="$LDFLAGS -fsanitize=address"
+    # Pull the default runtime options out of libpgport into every
+    # executable, see src/port/asan_options.c.
+    LDFLAGS_EX="$LDFLAGS_EX -Wl,-u,pg_asan_options_anchor"
+    # The programs configure runs, such as the thread test, are
+    # instrumented as well; keep leak checking from failing them.
+    ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
+    export ASAN_OPTIONS
+  else
+    AC_MSG_ERROR([--enable-asan is supported only when using GCC or Clang])
   fi
 fi
 
@@ -1969,6 +2005,7 @@ PGAC_C_STATIC_ASSERT
 PGAC_C_TYPES_COMPATIBLE
 PGAC_C_BUILTIN_CONSTANT_P
 PGAC_C_BUILTIN_UNREACHABLE
+PGAC_C_BUILTIN_FRAME_ADDRESS
 PGAC_C_VA_ARGS
 PGAC_STRUCT_TIMEZONE
 PGAC_UNION_SEMUN

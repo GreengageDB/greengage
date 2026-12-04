@@ -1,0 +1,107 @@
+# .github/workflows/greengage-asan.yml
+name: Greengage ASan Tests
+
+# Manual or pull_request: an AddressSanitizer build and test run takes
+# hours, so pull_request runs are for the 6.x integration branch, where
+# new reports are merge blockers rather than per-commit noise
+on:
+  workflow_dispatch:
+    inputs:
+      make_test_command:
+        description: 'Arguments to make in the source tree'
+        default: "-k PGOPTIONS='-c optimizer=on' installcheck"
+        type: string
+  pull_request:
+    branches:
+      - 6.x
+
+# A new push to a PR cancels its still-running previous run
+concurrency:
+  group: asan-tests-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Referenced as the make_test_command fallback in the test step below: the
+  # inputs context is empty on pull_request, and ic_gpdb.bash treats an empty
+  # MAKE_TEST_COMMAND as fatal.  It lives at the workflow level because the
+  # env context is not available in jobs.<job>.env.
+  DEFAULT_MAKE_TEST_COMMAND: "-k PGOPTIONS='-c optimizer=on' installcheck"
+
+jobs:
+  # Builds its own image with --enable-asan and fails on any AddressSanitizer
+  # report, including ones from tests that otherwise pass
+  asan-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read  # Explicit for default behavior
+      actions: write  # Required for artifact upload
+    env:
+      IMAGE: ggdb6_ubuntu24.04_asan:${{ github.sha }}
+      LOG_NAME: asan_ggdb6_ubuntu24.04
+    steps:
+      - name: Maximize disk space
+        uses: greengagedb/greengage-ci/.github/actions/maximize-disk-space@v24
+
+      - name: Checkout Greengage repo
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0    # Full history for tag resolution
+          fetch-tags: true  # Default 'false'
+          filter: blob:none # without BLOBs
+
+      # Sanitizer runtimes older than LLVM 18 (GCC 13 included) fail to map
+      # their shadow memory with 32 bits of mmap randomization
+      - name: Limit mmap randomization for AddressSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Build image with AddressSanitizer
+        run: |
+          docker build \
+            --build-arg OS_VERSION=24.04 \
+            --build-arg SKIP_UNITTESTS=1 \
+            --build-arg EXTRA_CONFIGURE_FLAGS="--enable-asan" \
+            --tag "$IMAGE" \
+            -f ci/Dockerfile.ubuntu \
+            .
+
+      - name: Tests under AddressSanitizer
+        env:
+          # env context is available in step-level env, unlike jobs.<job>.env
+          MAKE_TEST_COMMAND: ${{ inputs.make_test_command || env.DEFAULT_MAKE_TEST_COMMAND }}
+        run: |
+          docker run --name "$LOG_NAME" \
+            -v /mnt/logs:/logs \
+            -e TEST_OS=ubuntu \
+            -e MAKE_TEST_COMMAND \
+            --sysctl 'kernel.sem=500 1024000 200 4096' \
+            "$IMAGE" \
+            /bin/bash -c '
+              bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
+              rc=$?
+              # Reports go to stderr: server logs, gpinitsystem logs, test output
+              dirs="/home/gpadmin/gpAdminLogs
+                    /home/gpadmin/gpdb_src/gpAux/gpdemo/datadirs
+                    /home/gpadmin/gpdb_src/src/test"
+              if grep -rIl "ERROR: AddressSanitizer" $dirs 2>/dev/null; then
+                echo "::error::AddressSanitizer reports found"
+                grep -rIh -A60 "ERROR: AddressSanitizer" $dirs 2>/dev/null | head -n 400
+                rc=1
+              fi
+              exit $rc'
+
+      - name: Collect logs
+        if: always()
+        uses: greengagedb/greengage-ci/.github/actions/collect-logs@v26
+        with:
+          log_path_prefix: asan_ggdb6_ubuntu24.04
+
+      - name: Upload AddressSanitizer artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asan_ggdb6_ubuntu24.04
+          path: /mnt/logs
+          retention-days: 7
+          if-no-files-found: warn  # Warning if no artifacts are found

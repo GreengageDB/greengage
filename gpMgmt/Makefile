@@ -36,5 +36,21 @@ install: generate_greengage_path_file
 	    cp -p bin/ext/_posixsubprocess.so $(DESTDIR)$(prefix)/lib/python ; \
 	fi
 
+# With --enable-asan, the management tools load the instrumented libpq from
+# $(prefix)/lib (gppylib imports _pg) in an uninstrumented Python, which
+# aborts because the sanitizer runtime is not the first library.  Ask the
+# runtime to accept that instead of preloading it: a global LD_PRELOAD
+# deadlocks non-instrumented tools, procps' ps in particular.
+# 6.x: greengage_path.sh does not source this file yet; export ASAN_OPTIONS
+# or source the file manually.
+ifeq ($(enable_asan),yes)
+install: install-asan-environment
+
+install-asan-environment:
+	mkdir -p $(DESTDIR)$(prefix)/etc/environment.d
+	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0}' \
+	  > $(DESTDIR)$(prefix)/etc/environment.d/50-asan.conf
+endif
+
 clean distclean:
 	$(MAKE) -C bin $@
