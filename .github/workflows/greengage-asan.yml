@@ -1,7 +1,9 @@
 # .github/workflows/greengage-asan.yml
 name: Greengage ASan Tests
 
-# Manual only: an AddressSanitizer build and test run takes hours
+# Manual or pull_request: an AddressSanitizer build and test run takes
+# hours, so pull_request runs are for the 6.x integration branch, where
+# new reports are merge blockers rather than per-commit noise
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +11,21 @@ on:
         description: 'Arguments to make in the source tree'
         default: "-k PGOPTIONS='-c optimizer=on' installcheck"
         type: string
+  pull_request:
+    branches:
+      - 6.x
+
+# A new push to a PR cancels its still-running previous run
+concurrency:
+  group: asan-tests-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Referenced as the make_test_command fallback in the test step below: the
+  # inputs context is empty on pull_request, and ic_gpdb.bash treats an empty
+  # MAKE_TEST_COMMAND as fatal.  It lives at the workflow level because the
+  # env context is not available in jobs.<job>.env.
+  DEFAULT_MAKE_TEST_COMMAND: "-k PGOPTIONS='-c optimizer=on' installcheck"
 
 jobs:
   # Builds its own image with --enable-asan and fails on any AddressSanitizer
@@ -22,7 +39,6 @@ jobs:
     env:
       IMAGE: ggdb6_ubuntu24.04_asan:${{ github.sha }}
       LOG_NAME: asan_ggdb6_ubuntu24.04
-      MAKE_TEST_COMMAND: ${{ inputs.make_test_command }}
     steps:
       - name: Maximize disk space
         uses: greengagedb/greengage-ci/.github/actions/maximize-disk-space@v24
@@ -50,6 +66,9 @@ jobs:
             .
 
       - name: Tests under AddressSanitizer
+        env:
+          # env context is available in step-level env, unlike jobs.<job>.env
+          MAKE_TEST_COMMAND: ${{ inputs.make_test_command || env.DEFAULT_MAKE_TEST_COMMAND }}
         run: |
           docker run --name "$LOG_NAME" \
             -v /mnt/logs:/logs \
