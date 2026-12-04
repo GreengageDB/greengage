@@ -84,7 +84,16 @@ ao_insert_replay(XLogReaderState *record)
 	int			fileFlags;
 	xl_ao_insert *xlrec = (xl_ao_insert *) XLogRecGetData(record);
 	char	   *buffer = (char *) xlrec + SizeOfAOInsert;
-	uint32		len = XLogRecGetDataLen(record) - SizeOfAOInsert;
+	uint32		len;
+
+	/* Only records holding the whole header can be replayed. */
+	if (XLogRecGetDataLen(record) < SizeOfAOInsert)
+		ereport(ERROR,
+				(errcode(ERRCODE_PROTOCOL_VIOLATION),
+				 errmsg("invalid AO insert record length %u",
+						XLogRecGetDataLen(record))));
+
+	len = XLogRecGetDataLen(record) - SizeOfAOInsert;
 
 	dbPath = GetDatabasePath(xlrec->target.node.dbNode,
 							 xlrec->target.node.spcNode);
@@ -157,6 +166,13 @@ ao_truncate_replay(XLogReaderState *record)
 	File		file;
 
 	xl_ao_truncate *xlrec = (xl_ao_truncate*) XLogRecGetData(record);
+
+	/* Only records holding the whole header can be replayed. */
+	if (XLogRecGetDataLen(record) < sizeof(xl_ao_truncate))
+		ereport(ERROR,
+				(errcode(ERRCODE_PROTOCOL_VIOLATION),
+				 errmsg("invalid AO truncate record length %u",
+						XLogRecGetDataLen(record))));
 
 	dbPath = GetDatabasePath(xlrec->target.node.dbNode,
 							 xlrec->target.node.spcNode);
