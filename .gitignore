@@ -47,6 +47,7 @@ build.sh
 .project
 .settings/
 .vscode/
+.zed/
 GPATH
 GRTAGS
 GTAGS
