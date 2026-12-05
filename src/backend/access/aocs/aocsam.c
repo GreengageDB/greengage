@@ -531,6 +531,52 @@ close_cur_scan_seg(AOCSScanDesc scan)
 		AppendOnlyBlockDirectory_End_forInsert(scan->blockDirectory);
 }
 
+/*
+ * Move the scan to its next segment file, for a caller that reads the
+ * columns' datum streams itself; as aocs_getnext does, it advances a stream
+ * before it gets a value. False when there are no more segment files, or no
+ * column to read: the caller stops then, or rescans first.
+ *
+ * The caller must keep these rules:
+ * - The anchor column, proj_atts[ANCHOR_COL_IN_PROJ], numbers the rows: with
+ *   the anchor advanced to a row, the row's number is its blockFirstRowNum
+ *   plus datumstreamread_nth. The segment file ends where the anchor has no
+ *   next block.
+ * - Before reading a row from any other column, check AO_ATTR_VAL_IS_MISSING
+ *   with the row's number, and take getmissingattr when it holds. A column
+ *   added without a rewrite has no values for the rows written before it:
+ *   read without the check, its stream gives the values of later rows, if
+ *   it has any, and ends before the anchor's.
+ * - The streams hold deleted rows too: unless the snapshot is SnapshotAny,
+ *   skip the rows that AppendOnlyVisimap_IsVisible rejects, as aocs_getnext
+ *   does.
+ * - A value passed by reference points into its stream's block: it lasts
+ *   until that stream reads its next block.
+ */
+bool
+aocs_scan_next_seg(AOCSScanDesc scan)
+{
+	if (scan->columnScanInfo.relationTupleDesc == NULL)
+	{
+		scan->columnScanInfo.relationTupleDesc = RelationGetDescr(scan->rs_base.rs_rd);
+		/* Pin it! ... and of course release it upon destruction / rescan */
+		PinTupleDesc(scan->columnScanInfo.relationTupleDesc);
+		initscan_with_colinfo(scan);
+	}
+	if (scan->columnScanInfo.num_proj_atts == 0)
+		return false;
+
+	close_cur_scan_seg(scan);
+	if (open_next_scan_seg(scan) < 0)
+	{
+		/* No more seg, we are at the end */
+		scan->cur_seg = -1;
+		return false;
+	}
+	scan->segrowsprocessed = 0;
+	return true;
+}
+
 static void
 aocs_blkdirscan_init(AOCSScanDesc scan)
 {
@@ -1412,22 +1458,12 @@ ReadNext:
 		/* If necessary, open next seg */
 		if (scan->cur_seg < 0 || err < 0)
 		{
-			/*
-			 * Bail out early if we do not have any column in the projection.
-			 * Placing here in order to have less impact on the hot path. 
-			 */
-			if (scan->columnScanInfo.num_proj_atts == 0)
-				return false;
-
-			err = open_next_scan_seg(scan);
-			if (err < 0)
+			if (!aocs_scan_next_seg(scan))
 			{
-				/* No more seg, we are at the end */
 				ExecClearTuple(slot);
-				scan->cur_seg = -1;
 				return false;
 			}
-			scan->segrowsprocessed = 0;
+			err = 0;
 		}
 
 		/* We shouldn't have a 0-column projection as we should've bailed out above */
@@ -1476,7 +1512,6 @@ ReadNext:
 					/*
 					 * Ha, cannot read next block, we need to go to next seg
 					 */
-					close_cur_scan_seg(scan);
 					goto ReadNext;
 				}
 

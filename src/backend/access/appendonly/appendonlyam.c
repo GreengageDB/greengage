@@ -65,14 +65,6 @@
 #include "utils/snapmgr.h"
 
 
-typedef enum AoExecutorBlockKind
-{
-	AoExecutorBlockKind_None = 0,
-	AoExecutorBlockKind_VarBlock,
-	AoExecutorBlockKind_SingleRow,
-	MaxAoExecutorBlockKind		/* must always be last */
-}			AoExecutorBlockKind;
-
 static void AppendOnlyExecutionReadBlock_SetSegmentFileNum(
 											   AppendOnlyExecutorReadBlock *executorReadBlock,
 											   int segmentFileNum);
@@ -1162,6 +1154,26 @@ getNextBlock(AppendOnlyScanDesc scan)
 	return true;
 }
 
+/*
+ * Read the scan's next block, for a caller that walks its tuples itself
+ * through scan->executorReadBlock. At the end of a block the caller adds its
+ * rowCount to blockFirstRowNum, as the core's walk does: a block that does
+ * not store its first row number keeps that value. False when all the
+ * segment files are done: the caller stops then, or rescans first.
+ */
+bool
+appendonly_scan_next_block(AppendOnlyScanDesc scan)
+{
+	while (!getNextBlock(scan))
+	{
+		/* have we read all this relation's data. done! */
+		if (scan->aos_done_all_segfiles)
+			return false;
+	}
+	scan->needNextBuffer = false;
+	return true;
+}
+
 static int
 appendonly_locate_target_segment(AppendOnlyScanDesc scan, int64 targrow)
 {
@@ -1516,18 +1528,11 @@ appendonlygettup(AppendOnlyScanDesc scan,
 		if (scan->needNextBuffer)
 		{
 			/*
-			 * Get the next block. We call this function until we successfully
-			 * get a block to process, or finished reading all the data (all
+			 * Get the next block, or finish reading all the data (all
 			 * 'segment' files) for this relation.
 			 */
-			while (!getNextBlock(scan))
-			{
-				/* have we read all this relation's data. done! */
-				if (scan->aos_done_all_segfiles)
-					return false;
-			}
-
-			scan->needNextBuffer = false;
+			if (!appendonly_scan_next_block(scan))
+				return false;
 		}
 
 		found = AppendOnlyExecutorReadBlock_ScanNextTuple(&scan->executorReadBlock,
