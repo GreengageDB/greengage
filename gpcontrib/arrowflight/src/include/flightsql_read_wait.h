@@ -21,13 +21,6 @@
 #include <system_error>
 #include <thread>
 
-inline bool
-FlightSqlInterruptPending()
-{
-	return InterruptHoldoffCount == 0 &&
-		(ProcDiePending || (QueryCancelPending && QueryCancelHoldoffCount == 0));
-}
-
 /*
  * Keep PostgreSQL work on the backend thread. One signal-blocked worker runs
  * discovery/schema/batch reads; cancellation reaches its active gRPC context.
@@ -48,7 +41,8 @@ public:
 	}
 
 	template <typename Call>
-	auto Run(Call call, const std::shared_ptr<FlightSqlReadCancellation>& cancellation)
+	auto Run(Call call, const std::shared_ptr<FlightSqlReadCancellation>& cancellation,
+			 const std::function<bool()>& interrupted = [] { return false; })
 	{
 		using Result = decltype(call());
 		auto task = std::make_shared<std::packaged_task<Result()>>(std::move(call));
@@ -67,7 +61,7 @@ public:
 			while (result.wait_for(std::chrono::milliseconds(10)) !=
 				   std::future_status::ready)
 			{
-				if (FlightSqlInterruptPending())
+				if (interrupted())
 					cancellation->Cancel();
 			}
 		}

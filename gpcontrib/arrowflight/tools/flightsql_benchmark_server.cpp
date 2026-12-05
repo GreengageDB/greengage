@@ -51,6 +51,8 @@ namespace mpp = greengage::flight::sql::mpp::v1;
 constexpr const char *kReadTable = "af_perf_read";
 constexpr const char *kWriteTable = "af_perf_write";
 constexpr const char *kMetricsTable = "af_txn_metrics";
+constexpr const char *kCacheMetricsTable = "af_cache_metrics";
+constexpr const char *kReaderMetricsTable = "af_reader_metrics";
 constexpr const char *kReadHandlePrefix = "read:";
 constexpr const char *kWriteHandlePrefix = "write:";
 constexpr const char *kMppCreateAction =
@@ -296,6 +298,8 @@ class BearerAuthMiddlewareFactory
   private:
 	std::string expected_header_;
 };
+
+#include "flightsql_review_fixtures.h"
 
 bool
 ParseNonNegativeInt(const std::string &value, int *result)
@@ -983,6 +987,28 @@ class BenchmarkFlightSqlServer
 	}
 
 	arrow::Result<std::unique_ptr<arrow::flight::FlightInfo>>
+	GetFlightInfoSqlInfo(
+		const arrow::flight::ServerCallContext &context,
+		const arrow::flight::sql::GetSqlInfo &command,
+		const arrow::flight::FlightDescriptor &descriptor) override
+	{
+		sql_info_count_.fetch_add(1);
+		return arrow::flight::sql::FlightSqlServerBase::GetFlightInfoSqlInfo(
+			context, command, descriptor);
+	}
+
+	arrow::Result<arrow::flight::CancelFlightInfoResult>
+	CancelFlightInfo(const arrow::flight::ServerCallContext &context,
+				 const arrow::flight::CancelFlightInfoRequest &request) override
+	{
+		(void) context;
+		/* Reading metrics must not change the cancellation counter being observed. */
+		if (request.info && request.info->descriptor().cmd.find(kReaderMetricsTable) == std::string::npos)
+			query_cancel_count_.fetch_add(1);
+		return arrow::flight::CancelFlightInfoResult(arrow::flight::CancelStatus::kCancelled);
+	}
+
+	arrow::Result<std::unique_ptr<arrow::flight::FlightInfo>>
 	GetFlightInfoStatement(
 		const arrow::flight::ServerCallContext &context,
 		const arrow::flight::sql::StatementQuery &command,
@@ -1000,7 +1026,49 @@ class BenchmarkFlightSqlServer
 		if (QueryReferencesTable(command.query, "af_perf_read_slow_execute"))
 			ARROW_RETURN_NOT_OK(WaitReadPhase(context, "Execute"));
 
-		if (QueryReferencesTable(command.query, kMetricsTable))
+		if (!ReviewCase(command.query).empty())
+		{
+			const std::string fixture = ReviewCase(command.query);
+			ARROW_ASSIGN_OR_RAISE(auto batch, ReviewBatch(fixture));
+			schema = batch->schema();
+			ARROW_ASSIGN_OR_RAISE(auto endpoint, MakeStatementEndpoint("review:" + (fixture == "limit" ? "limit_fast" : fixture), advertised_location_));
+			endpoints.push_back(std::move(endpoint));
+			if (fixture == "limit")
+			{
+				ARROW_ASSIGN_OR_RAISE(auto stalled, MakeStatementEndpoint("review:limit_stall", advertised_location_));
+				endpoints.push_back(std::move(stalled));
+			}
+			if (fixture == "schema_reorder" || fixture == "schema_type_change")
+			{
+				/* Endpoint 0 and 3 run on the same QE in the three-segment fixture. */
+				for (int i = 1; i < 4; ++i)
+				{
+					ARROW_ASSIGN_OR_RAISE(auto next, MakeStatementEndpoint(
+						"review:" + fixture + (i == 3 ? "_last" : ""), advertised_location_));
+					endpoints.push_back(std::move(next));
+				}
+			}
+			total_rows = endpoints.size();
+		}
+		else if (QueryReferencesTable(command.query, kReaderMetricsTable))
+		{
+			ARROW_ASSIGN_OR_RAISE(auto batch, ReaderMetrics());
+			schema = batch->schema();
+			ARROW_ASSIGN_OR_RAISE(auto endpoint,
+				MakeStatementEndpoint(kReaderMetricsTable, advertised_location_));
+			endpoints.push_back(std::move(endpoint));
+			total_rows = 1;
+		}
+		else if (QueryReferencesTable(command.query, kCacheMetricsTable))
+		{
+			ARROW_ASSIGN_OR_RAISE(auto batch, CacheMetrics());
+			schema = batch->schema();
+			ARROW_ASSIGN_OR_RAISE(auto endpoint,
+				MakeStatementEndpoint(kCacheMetricsTable, advertised_location_));
+			endpoints.push_back(std::move(endpoint));
+			total_rows = 1;
+		}
+		else if (QueryReferencesTable(command.query, kMetricsTable))
 		{
 			ARROW_ASSIGN_OR_RAISE(auto batch, TransactionMetrics());
 			schema = batch->schema();
@@ -1115,7 +1183,23 @@ class BenchmarkFlightSqlServer
 		if (variant == "slow_schema:")
 			ARROW_RETURN_NOT_OK(WaitReadPhase(context, "DoGetSchema"));
 
-		if (command.statement_handle == kMetricsTable)
+		if (command.statement_handle.rfind("review:", 0) == 0)
+		{
+			variant = command.statement_handle.substr(7);
+			ARROW_ASSIGN_OR_RAISE(auto batch, ReviewBatch(variant));
+			batches.push_back(std::move(batch));
+		}
+		else if (command.statement_handle == kReaderMetricsTable)
+		{
+			ARROW_ASSIGN_OR_RAISE(auto batch, ReaderMetrics());
+			batches.push_back(std::move(batch));
+		}
+		else if (command.statement_handle == kCacheMetricsTable)
+		{
+			ARROW_ASSIGN_OR_RAISE(auto batch, CacheMetrics());
+			batches.push_back(std::move(batch));
+		}
+		else if (command.statement_handle == kMetricsTable)
 		{
 			ARROW_ASSIGN_OR_RAISE(auto batch, TransactionMetrics());
 			batches.push_back(std::move(batch));
@@ -1158,10 +1242,15 @@ class BenchmarkFlightSqlServer
 			schema = batches.front()->schema();
 		auto reader = std::make_shared<BenchmarkRecordBatchReader>(
 			std::move(batches), std::move(schema),
+			variant == "limit_stall" ? 60000 : variant == "limit_fast" ? 300 :
 			variant == "slow_batch:" ? 10000 : read_delay_ms_,
 			&active_reads_, &active_log_mutex_, &context);
 
-		return std::make_unique<arrow::flight::RecordBatchStream>(reader);
+		std::unique_ptr<arrow::flight::FlightDataStream> result =
+			std::make_unique<arrow::flight::RecordBatchStream>(reader);
+		if (variant == "metadata")
+			result = std::make_unique<ReviewMetadataStream>(std::move(result));
+		return result;
 	}
 
 	arrow::Status WaitReadPhase(const arrow::flight::ServerCallContext &context,
@@ -1189,14 +1278,22 @@ class BenchmarkFlightSqlServer
 
 	arrow::Result<int64_t>
 	DoPutCommandStatementIngest(
-		const arrow::flight::ServerCallContext & /*context*/,
+		const arrow::flight::ServerCallContext &context,
 		const arrow::flight::sql::StatementIngest &command,
 		arrow::flight::FlightMessageReader *reader) override
 	{
 		ingest_count_.fetch_add(1);
-		if (command.table != kWriteTable)
+		if (command.table != kWriteTable && command.table != "af_perf_write_stall_start" &&
+			command.table != "af_perf_write_stall_finish" && command.table != "af_perf_write_types")
 			return arrow::Status::NotImplemented(
 				"unsupported benchmark ingest table: ", command.table);
+
+		if (command.table == "af_perf_write_stall_start")
+		{
+			while (!context.is_cancelled())
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			return arrow::Status::Cancelled("stalled ingest start cancelled");
+		}
 
 		bool		mpp_stream = false;
 		int			mpp_segment_index = -1;
@@ -1338,6 +1435,18 @@ class BenchmarkFlightSqlServer
 				reader->Next());
 			if (chunk.data == nullptr)
 				break;
+			ARROW_RETURN_NOT_OK(chunk.data->ValidateFull());
+			if (command.table == "af_perf_write_types")
+			{
+				int field = chunk.data->schema()->GetFieldIndex("text_value");
+				if (field >= 0)
+				{
+					auto values = std::static_pointer_cast<arrow::StringArray>(chunk.data->column(field));
+					for (int64_t row = 0; row < values->length(); ++row)
+						if (!values->IsNull(row) && values->GetView(row) != "caf\xc3\xa9")
+							return arrow::Status::Invalid("UTF8 ingest fixture expected cafe with acute accent");
+				}
+			}
 			if (!chunk.data->schema()->Equals(*schema, false))
 				return arrow::Status::Invalid(
 					"ingest batch schema does not match stream schema");
@@ -1356,6 +1465,26 @@ class BenchmarkFlightSqlServer
 			received_bytes += arrow::util::TotalBufferSize(*chunk.data);
 			if (!mpp_stream || mpp_readback_)
 				batches.push_back(std::move(chunk.data));
+		}
+
+		if (command.table == "af_perf_write_stall_finish")
+		{
+			while (!context.is_cancelled())
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			return arrow::Status::Cancelled("stalled ingest finish cancelled");
+		}
+		if (command.table == "af_perf_write_types")
+		{
+			for (const auto& batch : batches)
+				for (const auto& column : batch->columns())
+					if (column->type_id() == arrow::Type::DECIMAL128)
+					{
+						const auto decimal = std::static_pointer_cast<arrow::Decimal128Array>(column);
+						for (int64_t row = 0; row < decimal->length(); ++row)
+							if (!decimal->IsNull(row) && decimal->FormatValue(row) != "1.20")
+								return arrow::Status::Invalid("decimal ingest fixture expected exact value 1.20");
+					}
+			return rows;
 		}
 
 		if (batch_count == 0)
@@ -1624,6 +1753,26 @@ class BenchmarkFlightSqlServer
 			}
 		}
 		return arrow::Status::OK();
+	}
+
+	arrow::Result<std::shared_ptr<arrow::RecordBatch>>
+	ReaderMetrics()
+	{
+		arrow::Int64Builder builder;
+		ARROW_RETURN_NOT_OK(builder.Append(query_cancel_count_.load()));
+		ARROW_ASSIGN_OR_RAISE(auto values, builder.Finish());
+		return arrow::RecordBatch::Make(
+			arrow::schema({arrow::field("cancel_count", arrow::int64())}), 1, {values});
+	}
+
+	arrow::Result<std::shared_ptr<arrow::RecordBatch>>
+	CacheMetrics()
+	{
+		arrow::Int64Builder builder;
+		ARROW_RETURN_NOT_OK(builder.Append(sql_info_count_.load()));
+		ARROW_ASSIGN_OR_RAISE(auto values, builder.Finish());
+		return arrow::RecordBatch::Make(
+			arrow::schema({arrow::field("sql_info_count", arrow::int64())}), 1, {values});
 	}
 
 	arrow::Result<std::shared_ptr<arrow::RecordBatch>>
@@ -2134,6 +2283,8 @@ class BenchmarkFlightSqlServer
 	bool mpp_readback_;
 	int mpp_lease_ms_;
 	int mpp_janitor_interval_ms_;
+	std::atomic<int64_t> query_cancel_count_{0};
+	std::atomic<int64_t> sql_info_count_{0};
 	std::atomic<int> statement_queries_{0};
 	std::atomic<int> next_write_stream_{0};
 	std::atomic<int> next_transaction_{0};

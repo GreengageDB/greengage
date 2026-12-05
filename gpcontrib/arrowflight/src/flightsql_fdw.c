@@ -1,15 +1,14 @@
 /*-------------------------------------------------------------------------
  *
- * flightsql_fdw.cpp
+ * flightsql_fdw.c
  *    Standard Arrow Flight SQL foreign data wrapper.
  *
  *-------------------------------------------------------------------------
  */
 
 #include "arrowflight_internal.h"
+#include "arrowflight_resource.h"
 
-extern "C"
-{
 
 #include "access/table.h"
 #include "access/xact.h"
@@ -42,6 +41,7 @@ extern "C"
 
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 extern List *untransformRelOptions(Datum options);
@@ -49,10 +49,9 @@ extern List *untransformRelOptions(Datum options);
 PG_FUNCTION_INFO_V1(flightsql_fdw_handler);
 PG_FUNCTION_INFO_V1(flightsql_fdw_validator);
 
-Datum flightsql_fdw_handler(PG_FUNCTION_ARGS);
-Datum flightsql_fdw_validator(PG_FUNCTION_ARGS);
+Datum		flightsql_fdw_handler(PG_FUNCTION_ARGS);
+Datum		flightsql_fdw_validator(PG_FUNCTION_ARGS);
 
-}
 
 enum FlightSqlScanPrivateIndex
 {
@@ -174,42 +173,42 @@ static ForeignScan *flightsql_GetForeignPlan(PlannerInfo *root,
 											 List *scan_clauses,
 											 Plan *outer_plan);
 static void flightsql_PrepareForeignScanForDispatch(ForeignScan *node,
-													 Oid foreigntableid);
+													Oid foreigntableid, QueryDesc *query_desc);
 static void flightsql_PrepareForeignModifyForDispatch(ModifyTable *node,
-													   int target_index,
-													   Oid foreigntableid,
-													   QueryDesc *query_desc);
+													  int target_index,
+													  Oid foreigntableid,
+													  QueryDesc *query_desc);
 static void flightsql_ExecutorStart(QueryDesc *query_desc, int eflags);
 static void flightsql_ExecutorFinish(QueryDesc *query_desc);
+static void flightsql_ExecutorEnd(QueryDesc *query_desc);
 static bool flightsql_plan_contains_scan(PlannedStmt *stmt);
 static void flightsql_prepare_plan_for_dispatch(QueryDesc *query_desc);
 static bool flightsql_prepare_plan_walker(Node *node,
-										   FlightSqlDispatchContext *context);
+										  FlightSqlDispatchContext *context);
 static bool flightsql_has_marker(List *fdw_private, int index);
 static void flightsql_validate_mpp_contract(Oid foreigntableid);
 static void flightsql_validate_transaction_mode(const char *mode);
 static void flightsql_validate_write_routing_mode(const char *mode);
 static void flightsql_validate_write_capabilities(
-	const char *mode, const ArrowFlightSqlCapabilities *capabilities);
+												  const char *mode, const ArrowFlightSqlCapabilities *capabilities);
 static FlightSqlRemoteTransaction *flightsql_get_remote_transaction(
-	Oid serverid, const char *url,
-	const ArrowFlightSecurityOptions *security,
-	const ArrowFlightSqlCapabilities *capabilities);
+																	Oid serverid, const char *url,
+																	const ArrowFlightSecurityOptions *security,
+																	const ArrowFlightSqlCapabilities *capabilities);
 static void flightsql_xact_callback(XactEvent event, void *arg);
 static void flightsql_subxact_callback(SubXactEvent event,
-										SubTransactionId my_subid,
-										SubTransactionId parent_subid,
-										void *arg);
+									   SubTransactionId my_subid,
+									   SubTransactionId parent_subid,
+									   void *arg);
 static void flightsql_finish_remote_transaction(
-	FlightSqlRemoteTransaction *transaction, bool commit,
-	bool error_on_failure);
-static void flightsql_register_remote_plan(
-	QueryDesc *owner_query_desc, const char *url,
-	const char *serialized_plan,
-	const char *plan_id, int timeout_ms, int max_plan_bytes,
-	const ArrowFlightSecurityOptions *security);
+												FlightSqlRemoteTransaction *transaction, bool commit,
+												bool error_on_failure);
+static FlightSqlRemotePlan *flightsql_register_remote_plan(
+														   QueryDesc *owner_query_desc, const char *url,
+														   int timeout_ms, int max_plan_bytes,
+														   const ArrowFlightSecurityOptions *security);
 static void flightsql_finish_remote_plan(
-	FlightSqlRemotePlan *plan, bool complete, bool error_on_failure);
+										 FlightSqlRemotePlan *plan, bool complete, bool error_on_failure);
 static void flightsql_complete_query_plans(QueryDesc *query_desc);
 static void flightsql_ensure_xact_callbacks(void);
 static char *flightsql_generate_operation_id(void);
@@ -228,16 +227,16 @@ static void flightsql_BeginForeignModify(ModifyTableState *mtstate,
 										 List *fdw_private,
 										 int subplan_index, int eflags);
 static TupleTableSlot *flightsql_ExecForeignInsert(EState *estate,
-												  ResultRelInfo *rinfo,
-												  TupleTableSlot *slot,
-												  TupleTableSlot *plan_slot);
+												   ResultRelInfo *rinfo,
+												   TupleTableSlot *slot,
+												   TupleTableSlot *plan_slot);
 static void flightsql_EndForeignModify(EState *estate,
 									   ResultRelInfo *rinfo);
 static void flightsql_BeginForeignInsert(ModifyTableState *mtstate,
 										 ResultRelInfo *rinfo);
 static void flightsql_EndForeignInsert(EState *estate,
 									   ResultRelInfo *rinfo);
-static int flightsql_IsForeignRelUpdatable(Relation rel);
+static int	flightsql_IsForeignRelUpdatable(Relation rel);
 static void flightsql_ExplainForeignModify(ModifyTableState *mtstate,
 										   ResultRelInfo *rinfo,
 										   List *fdw_private,
@@ -251,16 +250,16 @@ static char *flightsql_get_merged_option(List *table_options,
 static char *flightsql_get_option_or_default(List *options,
 											 const char *name,
 											 const char *default_value);
-static int flightsql_get_merged_int_option(
-									 List *table_options,
-									 List *server_options,
-									 const char *name, int default_value,
-									 int min_value, int max_value);
+static int	flightsql_get_merged_int_option(
+											List *table_options,
+											List *server_options,
+											const char *name, int default_value,
+											int min_value, int max_value);
 static bool flightsql_parse_bool(const char *value, const char *name);
 static void flightsql_validate_endpoint_location_allowlist(
-	const char *value, bool tls_enabled);
+														   const char *value, bool tls_enabled);
 static ArrowFlightSecurityOptions flightsql_security_options(
-	List *server_options);
+															 List *server_options);
 static char *flightsql_connection_url(Oid foreigntableid);
 static bool flightsql_predicate_pushdown_enabled(Oid foreigntableid);
 static List *flightsql_projected_attrs(RelOptInfo *baserel,
@@ -280,6 +279,7 @@ static bool flightsql_type_supported(Oid typid);
 
 static ExecutorStart_hook_type next_ExecutorStart_hook = NULL;
 static ExecutorFinish_hook_type next_ExecutorFinish_hook = NULL;
+static ExecutorEnd_hook_type next_ExecutorEnd_hook = NULL;
 static bool flightsql_executor_hook_registered = false;
 static bool flightsql_xact_callback_registered = false;
 static FlightSqlRemoteTransaction *flightsql_remote_transactions = NULL;
@@ -288,7 +288,7 @@ static bool flightsql_cleanup_active = false;
 static instr_time flightsql_cleanup_start;
 static TimestampTz flightsql_cleanup_statement = 0;
 
-extern "C" Datum
+Datum
 flightsql_fdw_handler(PG_FUNCTION_ARGS)
 {
 	FdwRoutine *routine = makeNode(FdwRoutine);
@@ -299,6 +299,8 @@ flightsql_fdw_handler(PG_FUNCTION_ARGS)
 		ExecutorStart_hook = flightsql_ExecutorStart;
 		next_ExecutorFinish_hook = ExecutorFinish_hook;
 		ExecutorFinish_hook = flightsql_ExecutorFinish;
+		next_ExecutorEnd_hook = ExecutorEnd_hook;
+		ExecutorEnd_hook = flightsql_ExecutorEnd;
 		flightsql_executor_hook_registered = true;
 	}
 
@@ -322,7 +324,7 @@ flightsql_fdw_handler(PG_FUNCTION_ARGS)
 	PG_RETURN_POINTER(routine);
 }
 
-extern "C" Datum
+Datum
 flightsql_fdw_validator(PG_FUNCTION_ARGS)
 {
 	List	   *options = untransformRelOptions(PG_GETARG_DATUM(0));
@@ -381,13 +383,13 @@ flightsql_fdw_validator(PG_FUNCTION_ARGS)
 											 INT_MAX);
 		else if (strcmp(def->defname, "max_plan_bytes") == 0)
 			(void) af_parse_int_option_value(value, "max_plan_bytes", 1024,
-											 INT_MAX);
+											 AF_MAX_PLAN_BYTES);
 		else if (strcmp(def->defname, "batch_rows") == 0)
 			(void) af_parse_int_option_value(value, "batch_rows", 1,
 											 INT_MAX);
 		else if (strcmp(def->defname, "max_batch_bytes") == 0)
 			(void) af_parse_int_option_value(value, "max_batch_bytes", 0,
-											 INT_MAX);
+											 AF_MAX_BATCH_BYTES);
 		else if (strcmp(def->defname, "rows") == 0)
 		{
 			char	   *endptr;
@@ -396,7 +398,7 @@ flightsql_fdw_validator(PG_FUNCTION_ARGS)
 			errno = 0;
 			rows = strtod(value, &endptr);
 			if (errno != 0 || endptr == value || *endptr != '\0' ||
-				rows <= 0)
+				!isfinite(rows) || rows <= 0)
 				ereport(ERROR,
 						(errcode(ERRCODE_FDW_INVALID_ATTRIBUTE_VALUE),
 						 errmsg("invalid rows value \"%s\" for flightsql_fdw",
@@ -459,7 +461,7 @@ flightsql_fdw_validator(PG_FUNCTION_ARGS)
 	if (catalog == ForeignServerRelationId &&
 		endpoint_location_allowlist != NULL)
 		flightsql_validate_endpoint_location_allowlist(
-			endpoint_location_allowlist, tls_enabled);
+													   endpoint_location_allowlist, tls_enabled);
 
 	PG_RETURN_VOID();
 }
@@ -548,11 +550,15 @@ flightsql_GetForeignPlan(PlannerInfo *root, RelOptInfo *baserel,
 
 			if (predicate_pushdown &&
 				af_flightsql_predicate_is_safe(
-					conjunct, baserel->relid,
-					rinfo->security_level > 0))
+											   conjunct, baserel->relid,
+											   rinfo->security_level > 0))
 				remote_exprs = lappend(remote_exprs, conjunct);
-			else
-				local_exprs = lappend(local_exprs, conjunct);
+
+			/*
+			 * A remote predicate is an optimization, never the local
+			 * contract.
+			 */
+			local_exprs = lappend(local_exprs, conjunct);
 		}
 	}
 
@@ -597,8 +603,13 @@ flightsql_ExecutorStart(QueryDesc *query_desc, int eflags)
 		flightsql_plan_contains_scan(query_desc->plannedstmt))
 	{
 		PlannedStmt *stmt =
-			(PlannedStmt *) copyObjectImpl(query_desc->plannedstmt);
+		(PlannedStmt *) copyObjectImpl(query_desc->plannedstmt);
 
+		/*
+		 * Dispatch preparation performs remote work before InitPlan checks
+		 * ACLs.
+		 */
+		ExecCheckRTPerms(stmt->rtable, true);
 		query_desc->plannedstmt = stmt;
 		flightsql_prepare_plan_for_dispatch(query_desc);
 	}
@@ -619,6 +630,18 @@ flightsql_ExecutorFinish(QueryDesc *query_desc)
 
 	if (Gp_role == GP_ROLE_DISPATCH)
 		flightsql_complete_query_plans(query_desc);
+}
+
+static void
+flightsql_ExecutorEnd(QueryDesc *query_desc)
+{
+	if (next_ExecutorEnd_hook != NULL)
+		next_ExecutorEnd_hook(query_desc);
+	else
+		standard_ExecutorEnd(query_desc);
+
+	if (Gp_role == GP_ROLE_DISPATCH)
+		af_flightsql_query_done(query_desc);
 }
 
 static bool
@@ -671,7 +694,7 @@ flightsql_prepare_plan_walker(Node *node, FlightSqlDispatchContext *context)
 		{
 			Index		result_relation = lfirst_int(relation_cell);
 			RangeTblEntry *rte =
-				rt_fetch(result_relation, context->stmt->rtable);
+			rt_fetch(result_relation, context->stmt->rtable);
 
 			if (rte->rtekind == RTE_RELATION &&
 				flightsql_has_marker((List *) lfirst(private_cell),
@@ -681,8 +704,8 @@ flightsql_prepare_plan_walker(Node *node, FlightSqlDispatchContext *context)
 				if (!context->prepare)
 					return true;
 				flightsql_PrepareForeignModifyForDispatch(
-					modify, target_index, rte->relid,
-					context->query_desc);
+														  modify, target_index, rte->relid,
+														  context->query_desc);
 			}
 			target_index++;
 		}
@@ -695,7 +718,7 @@ flightsql_prepare_plan_walker(Node *node, FlightSqlDispatchContext *context)
 		if (scan->scan.scanrelid > 0)
 		{
 			RangeTblEntry *rte =
-				rt_fetch(scan->scan.scanrelid, context->stmt->rtable);
+			rt_fetch(scan->scan.scanrelid, context->stmt->rtable);
 
 			if (rte->rtekind == RTE_RELATION)
 			{
@@ -705,14 +728,15 @@ flightsql_prepare_plan_walker(Node *node, FlightSqlDispatchContext *context)
 					context->found = true;
 					if (!context->prepare)
 						return true;
-					flightsql_PrepareForeignScanForDispatch(scan, rte->relid);
+					flightsql_PrepareForeignScanForDispatch(scan, rte->relid,
+															context->query_desc);
 				}
 			}
 		}
 	}
 
 	return plan_tree_walker(node,
-							(bool (*)()) flightsql_prepare_plan_walker,
+							(bool (*) ()) flightsql_prepare_plan_walker,
 							context, true);
 }
 
@@ -731,27 +755,28 @@ flightsql_has_marker(List *fdw_private, int index)
 
 static void
 flightsql_PrepareForeignScanForDispatch(ForeignScan *node,
-										Oid foreigntableid)
+										Oid foreigntableid, QueryDesc *query_desc)
 {
 	ForeignTable *table = GetForeignTable(foreigntableid);
 	ForeignServer *server = GetForeignServer(table->serverid);
 	ArrowFlightSecurityOptions security =
-		flightsql_security_options(server->options);
+	flightsql_security_options(server->options);
 	char	   *url = flightsql_connection_url(foreigntableid);
 	char	   *max_endpoints_value =
-		flightsql_get_option(server->options, "max_endpoints");
+	flightsql_get_option(server->options, "max_endpoints");
 	char	   *max_plan_bytes_value =
-		flightsql_get_option(server->options, "max_plan_bytes");
+	flightsql_get_option(server->options, "max_plan_bytes");
 	int			max_endpoints = max_endpoints_value == NULL ?
-		AF_FLIGHT_SQL_DEFAULT_MAX_ENDPOINTS :
-		af_parse_int_option_value(max_endpoints_value, "max_endpoints", 1,
-								  INT_MAX);
+	AF_FLIGHT_SQL_DEFAULT_MAX_ENDPOINTS :
+	af_parse_int_option_value(max_endpoints_value, "max_endpoints", 1,
+							  INT_MAX);
 	int			max_plan_bytes = max_plan_bytes_value == NULL ?
-		AF_FLIGHT_SQL_DEFAULT_MAX_PLAN_BYTES :
-		af_parse_int_option_value(max_plan_bytes_value, "max_plan_bytes",
-								  1024, INT_MAX);
+	AF_FLIGHT_SQL_DEFAULT_MAX_PLAN_BYTES :
+	af_parse_int_option_value(max_plan_bytes_value, "max_plan_bytes",
+							  1024, INT_MAX);
 	const char *query;
 	char	   *serialized;
+	Value	   *flight_info = makeString(NULL);
 
 	flightsql_validate_mpp_contract(foreigntableid);
 	if (!flightsql_has_marker(node->fdw_private, FLIGHTSQL_PRIVATE_MARKER))
@@ -759,10 +784,11 @@ flightsql_PrepareForeignScanForDispatch(ForeignScan *node,
 
 	query = strVal(list_nth(node->fdw_private, FLIGHTSQL_PRIVATE_QUERY));
 	serialized = af_flightsql_execute_query(url, query, max_endpoints,
-											max_plan_bytes, &security);
+											max_plan_bytes, &security, query_desc);
+	flight_info->val.str = serialized;
 	(void) list_nth_replace(node->fdw_private,
-						   FLIGHTSQL_PRIVATE_FLIGHT_INFO,
-						   makeString(serialized));
+							FLIGHTSQL_PRIVATE_FLIGHT_INFO,
+							flight_info);
 }
 
 static void
@@ -774,9 +800,9 @@ flightsql_PrepareForeignModifyForDispatch(ModifyTable *node,
 	ForeignTable *table = GetForeignTable(foreigntableid);
 	ForeignServer *server = GetForeignServer(table->serverid);
 	ArrowFlightSecurityOptions security =
-		flightsql_security_options(server->options);
+	flightsql_security_options(server->options);
 	List	   *fdw_private =
-		(List *) list_nth(node->fdwPrivLists, target_index);
+	(List *) list_nth(node->fdwPrivLists, target_index);
 	const char *mode;
 	const char *url;
 	const char *routing_mode;
@@ -821,62 +847,67 @@ flightsql_PrepareForeignModifyForDispatch(ModifyTable *node,
 	if (strcmp(mode, AF_FLIGHT_SQL_WRITE_TRANSACTION_REQUIRED) == 0)
 	{
 		FlightSqlRemoteTransaction *transaction =
-			flightsql_get_remote_transaction(server->serverid, url,
-											 &security, &capabilities);
+		flightsql_get_remote_transaction(server->serverid, url,
+										 &security, &capabilities);
 
 		(void) list_nth_replace(
-			fdw_private, FLIGHTSQL_MODIFY_TRANSACTION_ID,
-			makeString(pstrdup(transaction->transaction_id)));
+								fdw_private, FLIGHTSQL_MODIFY_TRANSACTION_ID,
+								makeString(pstrdup(transaction->transaction_id)));
 	}
 
 	if (strcmp(routing_mode, AF_FLIGHT_SQL_WRITE_ROUTING_PLANNED) == 0)
 	{
 		Relation	rel = table_open(foreigntableid, NoLock);
 		List	   *target_attrs =
-			(List *) list_nth(fdw_private,
-							  FLIGHTSQL_MODIFY_TARGET_ATTRS);
+		(List *) list_nth(fdw_private,
+						  FLIGHTSQL_MODIFY_TARGET_ATTRS);
 		int			schema_len;
 		char	   *schema_fingerprint;
 		char	   *schema_ipc =
-			af_flightsql_writer_schema(
-				rel, target_attrs, &schema_len, &schema_fingerprint);
+		af_flightsql_writer_schema(
+								   rel, target_attrs, &schema_len, &schema_fingerprint);
 		char	   *operation_id = flightsql_generate_operation_id();
 		char	   *plan_id;
 		bool		cluster_transaction;
 		char	   *max_plan_bytes_value =
-			flightsql_get_option(server->options, "max_plan_bytes");
+		flightsql_get_option(server->options, "max_plan_bytes");
 		int			max_plan_bytes = max_plan_bytes_value == NULL ?
-			AF_FLIGHT_SQL_DEFAULT_MAX_PLAN_BYTES :
-			af_parse_int_option_value(
-				max_plan_bytes_value, "max_plan_bytes", 1024, INT_MAX);
+		AF_FLIGHT_SQL_DEFAULT_MAX_PLAN_BYTES :
+		af_parse_int_option_value(
+								  max_plan_bytes_value, "max_plan_bytes", 1024, INT_MAX);
 		char	   *transaction_id =
-			strVal(list_nth(fdw_private,
-							FLIGHTSQL_MODIFY_TRANSACTION_ID));
+		strVal(list_nth(fdw_private,
+						FLIGHTSQL_MODIFY_TRANSACTION_ID));
 		char	   *serialized_plan;
+		FlightSqlRemotePlan *registered;
+		MemoryContext old_context;
 
 		table_close(rel, NoLock);
-		serialized_plan =
+		/* Own the result before any remote state can be created. */
+		registered = flightsql_register_remote_plan(
+													query_desc, url, timeout_ms, max_plan_bytes, &security);
+		old_context = MemoryContextSwitchTo(registered->context);
+		registered->serialized_plan =
 			af_flightsql_mpp_create_plan(
-				url, operation_id,
-				strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_CATALOG)),
-				strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_SCHEMA)),
-				strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_TABLE)),
-				mode, transaction_id, schema_ipc, schema_len,
-				schema_fingerprint, getgpsegmentCount(), timeout_ms,
-				max_plan_bytes, &security, &plan_id,
-				&cluster_transaction);
+										 url, operation_id,
+										 strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_CATALOG)),
+										 strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_SCHEMA)),
+										 strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_TABLE)),
+										 mode, transaction_id, schema_ipc, schema_len,
+										 schema_fingerprint, getgpsegmentCount(), timeout_ms,
+										 max_plan_bytes, &security, &plan_id,
+										 &cluster_transaction);
+		MemoryContextSwitchTo(old_context);
+		serialized_plan = registered->serialized_plan;
 		if (strcmp(mode,
 				   AF_FLIGHT_SQL_WRITE_TRANSACTION_REQUIRED) == 0 &&
 			!cluster_transaction)
 			elog(ERROR,
 				 "flightsql_fdw: required MPP transaction was not cluster scoped");
 
-		flightsql_register_remote_plan(
-			query_desc, url, serialized_plan, plan_id, timeout_ms,
-			max_plan_bytes, &security);
 		(void) list_nth_replace(
-			fdw_private, FLIGHTSQL_MODIFY_MPP_PLAN,
-			makeString(serialized_plan));
+								fdw_private, FLIGHTSQL_MODIFY_MPP_PLAN,
+								makeString(serialized_plan));
 	}
 }
 
@@ -904,12 +935,12 @@ flightsql_BeginForeignScan(ForeignScanState *node, int eflags)
 	state->url = flightsql_connection_url(RelationGetRelid(rel));
 	state->serialized_flight_info =
 		pstrdup(strVal(list_nth(scan->fdw_private,
-							  FLIGHTSQL_PRIVATE_FLIGHT_INFO)));
+								FLIGHTSQL_PRIVATE_FLIGHT_INFO)));
 	state->all_segments =
 		(table->exec_location == FTEXECLOCATION_ALL_SEGMENTS);
 	state->security_options = flightsql_security_options(server->options);
 	projected_attrs = (List *) list_nth(scan->fdw_private,
-									   FLIGHTSQL_PRIVATE_PROJECTED_ATTRS);
+										FLIGHTSQL_PRIVATE_PROJECTED_ATTRS);
 	project_all =
 		intVal(list_nth(scan->fdw_private,
 						FLIGHTSQL_PRIVATE_PROJECT_ALL)) != 0;
@@ -930,7 +961,7 @@ flightsql_IterateForeignScan(ForeignScanState *node)
 {
 	TupleTableSlot *slot = node->ss.ss_ScanTupleSlot;
 	ArrowFlightSqlFdwExecState *state =
-		(ArrowFlightSqlFdwExecState *) node->fdw_state;
+	(ArrowFlightSqlFdwExecState *) node->fdw_state;
 
 	ExecClearTuple(slot);
 	if (state == NULL)
@@ -952,7 +983,7 @@ static void
 flightsql_ReScanForeignScan(ForeignScanState *node)
 {
 	ArrowFlightSqlFdwExecState *state =
-		(ArrowFlightSqlFdwExecState *) node->fdw_state;
+	(ArrowFlightSqlFdwExecState *) node->fdw_state;
 
 	if (state != NULL && state->flight_state != NULL)
 	{
@@ -968,7 +999,7 @@ static void
 flightsql_EndForeignScan(ForeignScanState *node)
 {
 	ArrowFlightSqlFdwExecState *state =
-		(ArrowFlightSqlFdwExecState *) node->fdw_state;
+	(ArrowFlightSqlFdwExecState *) node->fdw_state;
 
 	if (state != NULL && state->flight_state != NULL)
 		af_flightsql_stream_close(state->flight_state);
@@ -983,7 +1014,7 @@ flightsql_ExplainForeignScan(ForeignScanState *node, ExplainState *es)
 	if (flightsql_has_marker(scan->fdw_private, FLIGHTSQL_PRIVATE_MARKER))
 		ExplainPropertyText("Flight SQL query",
 							strVal(list_nth(scan->fdw_private,
-										  FLIGHTSQL_PRIVATE_QUERY)),
+											FLIGHTSQL_PRIVATE_QUERY)),
 							es);
 }
 
@@ -1021,66 +1052,66 @@ flightsql_PlanForeignModify(PlannerInfo *root, ModifyTable *plan,
 	result = lappend(result,
 					 makeString(flightsql_connection_url(rte->relid)));
 	result = lappend(
-		result,
-		makeString(pstrdup(flightsql_get_option(table->options,
-											  "table_name"))));
+					 result,
+					 makeString(pstrdup(flightsql_get_option(table->options,
+															 "table_name"))));
 	result = lappend(
-		result,
-		makeString(pstrdup(flightsql_get_option_or_default(
-							  table->options, "schema_name", ""))));
+					 result,
+					 makeString(pstrdup(flightsql_get_option_or_default(
+																		table->options, "schema_name", ""))));
 	result = lappend(
-		result,
-		makeString(pstrdup(flightsql_get_option_or_default(
-							  table->options, "catalog_name", ""))));
+					 result,
+					 makeString(pstrdup(flightsql_get_option_or_default(
+																		table->options, "catalog_name", ""))));
 	result = lappend(result, target_attrs);
 	result = lappend(
-		result,
-		makeInteger(flightsql_get_merged_int_option(
-						table->options, server->options, "batch_rows",
-						AF_DEFAULT_BATCH_ROWS, 1, INT_MAX)));
+					 result,
+					 makeInteger(flightsql_get_merged_int_option(
+																 table->options, server->options, "batch_rows",
+																 AF_DEFAULT_BATCH_ROWS, 1, INT_MAX)));
 	result = lappend(
-		result,
-		makeInteger(flightsql_get_merged_int_option(
-						table->options, server->options, "max_batch_bytes",
-						AF_DEFAULT_MAX_BATCH_BYTES, 0, INT_MAX)));
+					 result,
+					 makeInteger(flightsql_get_merged_int_option(
+																 table->options, server->options, "max_batch_bytes",
+																 AF_DEFAULT_MAX_BATCH_BYTES, 0, AF_MAX_BATCH_BYTES)));
 	result = lappend(
-		result,
-		makeInteger(flightsql_get_merged_int_option(
-						table->options, server->options, "timeout_ms",
-						-1, -1, INT_MAX)));
+					 result,
+					 makeInteger(flightsql_get_merged_int_option(
+																 table->options, server->options, "timeout_ms",
+																 -1, -1, INT_MAX)));
 	{
 		char	   *row_count_check =
-			flightsql_get_merged_option(table->options, server->options,
-									   "ingest_row_count_check");
+		flightsql_get_merged_option(table->options, server->options,
+									"ingest_row_count_check");
 
 		result = lappend(
-			result,
-			makeInteger(row_count_check == NULL ||
-						strcmp(row_count_check, "exact") == 0));
+						 result,
+						 makeInteger(row_count_check == NULL ||
+									 strcmp(row_count_check, "exact") == 0));
 	}
 	result = lappend(
-		result,
-		makeString(pstrdup(flightsql_get_option_or_default(
-							  server->options, "tls_ca_file", ""))));
+					 result,
+					 makeString(pstrdup(flightsql_get_option_or_default(
+																		server->options, "tls_ca_file", ""))));
 	result = lappend(
-		result,
-		makeString(pstrdup(flightsql_get_option_or_default(
-							  server->options,
-							  "tls_client_cert_file", ""))));
+					 result,
+					 makeString(pstrdup(flightsql_get_option_or_default(
+																		server->options,
+																		"tls_client_cert_file", ""))));
 	result = lappend(
-		result,
-		makeString(pstrdup(flightsql_get_option_or_default(
-							  server->options,
-							  "tls_client_key_file", ""))));
+					 result,
+					 makeString(pstrdup(flightsql_get_option_or_default(
+																		server->options,
+																		"tls_client_key_file", ""))));
 	result = lappend(
-		result,
-		makeString(pstrdup(flightsql_get_option_or_default(
-							  server->options, "auth_token_file", ""))));
+					 result,
+					 makeString(pstrdup(flightsql_get_option_or_default(
+																		server->options, "auth_token_file", ""))));
 	{
 		char	   *transaction_mode =
-			flightsql_get_merged_option(
-				table->options, server->options,
-				"write_transaction_mode");
+		flightsql_get_merged_option(
+									table->options, server->options,
+									"write_transaction_mode");
 
 		if (transaction_mode == NULL)
 			transaction_mode =
@@ -1091,9 +1122,9 @@ flightsql_PlanForeignModify(PlannerInfo *root, ModifyTable *plan,
 	result = lappend(result, makeString(pstrdup("")));
 	{
 		char	   *routing_mode =
-			flightsql_get_merged_option(
-				table->options, server->options,
-				"write_routing_mode");
+		flightsql_get_merged_option(
+									table->options, server->options,
+									"write_routing_mode");
 
 		if (routing_mode == NULL)
 			routing_mode =
@@ -1103,8 +1134,8 @@ flightsql_PlanForeignModify(PlannerInfo *root, ModifyTable *plan,
 	}
 	result = lappend(result, makeString(pstrdup("")));
 	result = lappend(result, makeString(pstrdup(
-		flightsql_get_option_or_default(server->options,
-									   "endpoint_location_allowlist", ""))));
+												flightsql_get_option_or_default(server->options,
+																				"endpoint_location_allowlist", ""))));
 	result = lappend(result, makeString(pstrdup(FLIGHTSQL_PLAN_MARKER)));
 	return result;
 }
@@ -1144,25 +1175,25 @@ flightsql_BeginForeignModify(ModifyTableState *mtstate, ResultRelInfo *rinfo,
 						FLIGHTSQL_MODIFY_VERIFY_INGESTED_ROWS)) != 0;
 	state->security_options.tls_ca_file =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_TLS_CA_FILE)));
+								FLIGHTSQL_MODIFY_TLS_CA_FILE)));
 	state->security_options.tls_client_cert_file =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_TLS_CLIENT_CERT_FILE)));
+								FLIGHTSQL_MODIFY_TLS_CLIENT_CERT_FILE)));
 	state->security_options.tls_client_key_file =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_TLS_CLIENT_KEY_FILE)));
+								FLIGHTSQL_MODIFY_TLS_CLIENT_KEY_FILE)));
 	state->security_options.auth_token_file =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_AUTH_TOKEN_FILE)));
+								FLIGHTSQL_MODIFY_AUTH_TOKEN_FILE)));
 	state->security_options.endpoint_location_allowlist =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_ENDPOINT_ALLOWLIST)));
+								FLIGHTSQL_MODIFY_ENDPOINT_ALLOWLIST)));
 	state->transaction_id =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_TRANSACTION_ID)));
+								FLIGHTSQL_MODIFY_TRANSACTION_ID)));
 	state->write_transaction_mode =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_TRANSACTION_MODE)));
+								FLIGHTSQL_MODIFY_TRANSACTION_MODE)));
 	if (Gp_role != GP_ROLE_DISPATCH &&
 		strcmp(state->write_transaction_mode,
 			   AF_FLIGHT_SQL_WRITE_TRANSACTION_REQUIRED) == 0 &&
@@ -1173,10 +1204,10 @@ flightsql_BeginForeignModify(ModifyTableState *mtstate, ResultRelInfo *rinfo,
 				 errhint("Execute the INSERT through the coordinator, not a utility connection to a segment.")));
 	state->write_routing_mode =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_WRITE_ROUTING_MODE)));
+								FLIGHTSQL_MODIFY_WRITE_ROUTING_MODE)));
 	state->serialized_mpp_plan =
 		pstrdup(strVal(list_nth(fdw_private,
-							   FLIGHTSQL_MODIFY_MPP_PLAN)));
+								FLIGHTSQL_MODIFY_MPP_PLAN)));
 	if (strcmp(state->write_routing_mode,
 			   AF_FLIGHT_SQL_WRITE_ROUTING_PLANNED) == 0 &&
 		Gp_role != GP_ROLE_DISPATCH)
@@ -1186,8 +1217,8 @@ flightsql_BeginForeignModify(ModifyTableState *mtstate, ResultRelInfo *rinfo,
 					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 					 errmsg("Flight SQL MPP ingest plan was not prepared on the dispatcher")));
 		af_flightsql_mpp_select_route(
-			state->url, state->serialized_mpp_plan, GpIdentity.segindex,
-			getgpsegmentCount(), &state->security_options, &state->mpp_route);
+									  state->url, state->serialized_mpp_plan, GpIdentity.segindex,
+									  getgpsegmentCount(), &state->security_options, &state->mpp_route);
 		state->url = state->mpp_route.url;
 	}
 	rinfo->ri_FdwState = state;
@@ -1199,7 +1230,7 @@ flightsql_ExecForeignInsert(EState *estate, ResultRelInfo *rinfo,
 							TupleTableSlot *plan_slot)
 {
 	FlightSqlModifyState *state =
-		(FlightSqlModifyState *) rinfo->ri_FdwState;
+	(FlightSqlModifyState *) rinfo->ri_FdwState;
 
 	(void) estate;
 	(void) plan_slot;
@@ -1218,18 +1249,17 @@ flightsql_ExecForeignInsert(EState *estate, ResultRelInfo *rinfo,
 		{
 			state->writer_state =
 				af_flightsql_writer_open(
-					rinfo->ri_RelationDesc, state->target_attrs,
-					state->url, state->table_name, state->schema_name,
-					state->catalog_name, state->batch_rows,
-					state->max_batch_bytes, state->timeout_ms,
-					state->verify_ingested_rows,
-					state->transaction_id,
-					&state->security_options,
-					strcmp(
-						state->write_routing_mode,
-						AF_FLIGHT_SQL_WRITE_ROUTING_PLANNED) == 0 ?
-					&state->mpp_route : NULL);
-			af_resource_attach(&state->writer_state);
+										 rinfo->ri_RelationDesc, state->target_attrs,
+										 state->url, state->table_name, state->schema_name,
+										 state->catalog_name, state->batch_rows,
+										 state->max_batch_bytes, state->timeout_ms,
+										 state->verify_ingested_rows,
+										 state->transaction_id,
+										 &state->security_options,
+										 strcmp(
+												state->write_routing_mode,
+												AF_FLIGHT_SQL_WRITE_ROUTING_PLANNED) == 0 ?
+										 &state->mpp_route : NULL);
 		}
 		PG_CATCH();
 		{
@@ -1261,7 +1291,7 @@ static void
 flightsql_EndForeignModify(EState *estate, ResultRelInfo *rinfo)
 {
 	FlightSqlModifyState *state =
-		(FlightSqlModifyState *) rinfo->ri_FdwState;
+	(FlightSqlModifyState *) rinfo->ri_FdwState;
 
 	(void) estate;
 	if (state != NULL && state->writer_state != NULL)
@@ -1308,18 +1338,18 @@ flightsql_ExplainForeignModify(ModifyTableState *mtstate,
 		return;
 
 	ExplainPropertyText(
-		"Flight SQL Ingest Table",
-		strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_TABLE)), es);
+						"Flight SQL Ingest Table",
+						strVal(list_nth(fdw_private, FLIGHTSQL_MODIFY_TABLE)), es);
 	ExplainPropertyText(
-		"Flight SQL Ingest Mode", "append", es);
+						"Flight SQL Ingest Mode", "append", es);
 	ExplainPropertyText(
-		"Flight SQL Transaction Mode",
-		strVal(list_nth(fdw_private,
-						FLIGHTSQL_MODIFY_TRANSACTION_MODE)), es);
+						"Flight SQL Transaction Mode",
+						strVal(list_nth(fdw_private,
+										FLIGHTSQL_MODIFY_TRANSACTION_MODE)), es);
 	ExplainPropertyText(
-		"Flight SQL Write Routing",
-		strVal(list_nth(fdw_private,
-						FLIGHTSQL_MODIFY_WRITE_ROUTING_MODE)), es);
+						"Flight SQL Write Routing",
+						strVal(list_nth(fdw_private,
+										FLIGHTSQL_MODIFY_WRITE_ROUTING_MODE)), es);
 }
 
 static void
@@ -1372,16 +1402,16 @@ flightsql_validate_write_routing_mode(const char *mode)
 
 static void
 flightsql_validate_write_capabilities(
-	const char *mode, const ArrowFlightSqlCapabilities *capabilities)
+									  const char *mode, const ArrowFlightSqlCapabilities *capabilities)
 {
 	const char *server_name =
-		capabilities->server_name == NULL ||
-		capabilities->server_name[0] == '\0' ?
-		"unknown" : capabilities->server_name;
+	capabilities->server_name == NULL ||
+	capabilities->server_name[0] == '\0' ?
+	"unknown" : capabilities->server_name;
 	const char *server_version =
-		capabilities->server_version == NULL ||
-		capabilities->server_version[0] == '\0' ?
-		"unknown" : capabilities->server_version;
+	capabilities->server_version == NULL ||
+	capabilities->server_version[0] == '\0' ?
+	"unknown" : capabilities->server_version;
 
 	if (capabilities->bulk_ingestion ==
 		AF_FLIGHT_SQL_CAPABILITY_UNSUPPORTED)
@@ -1430,9 +1460,9 @@ flightsql_same_string(const char *a, const char *b)
 
 static FlightSqlRemoteTransaction *
 flightsql_get_remote_transaction(
-	Oid serverid, const char *url,
-	const ArrowFlightSecurityOptions *security,
-	const ArrowFlightSqlCapabilities *capabilities)
+								 Oid serverid, const char *url,
+								 const ArrowFlightSecurityOptions *security,
+								 const ArrowFlightSqlCapabilities *capabilities)
 {
 	MemoryContext old_context;
 	FlightSqlRemoteTransaction *transaction = flightsql_remote_transactions;
@@ -1453,15 +1483,15 @@ flightsql_get_remote_transaction(
 					 errhint("Roll back the Greengage transaction.")));
 		if (!flightsql_same_string(transaction->url, url) ||
 			!flightsql_same_string(transaction->security_options.tls_ca_file,
-								 security->tls_ca_file) ||
+								   security->tls_ca_file) ||
 			!flightsql_same_string(transaction->security_options.tls_client_cert_file,
-								 security->tls_client_cert_file) ||
+								   security->tls_client_cert_file) ||
 			!flightsql_same_string(transaction->security_options.tls_client_key_file,
-								 security->tls_client_key_file) ||
+								   security->tls_client_key_file) ||
 			!flightsql_same_string(transaction->security_options.auth_token_file,
-								 security->auth_token_file) ||
+								   security->auth_token_file) ||
 			!flightsql_same_string(transaction->security_options.endpoint_location_allowlist,
-								 security->endpoint_location_allowlist))
+								   security->endpoint_location_allowlist))
 			ereport(ERROR,
 					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 					 errmsg("cannot change Flight SQL connection options during an active remote transaction")));
@@ -1477,10 +1507,14 @@ flightsql_get_remote_transaction(
 			char	   *savepoint_id;
 
 			snprintf(name, sizeof(name), "greengage_%d", transaction->depth + 1);
-			/* An ambiguous BeginSavepoint result must not permit a later commit. */
+
+			/*
+			 * An ambiguous BeginSavepoint result must not permit a later
+			 * commit.
+			 */
 			transaction->failed = true;
 			savepoint_id = af_flightsql_begin_savepoint(
-				url, transaction->transaction_id, name, security);
+														url, transaction->transaction_id, name, security);
 			old_context = MemoryContextSwitchTo(transaction->context);
 			savepoint = (FlightSqlRemoteSavepoint *) palloc0(sizeof(*savepoint));
 			savepoint->savepoint_id = pstrdup(savepoint_id);
@@ -1495,7 +1529,7 @@ flightsql_get_remote_transaction(
 	}
 
 	MemoryContext context = AllocSetContextCreate(TopTransactionContext,
-		"Flight SQL transaction", ALLOCSET_SMALL_SIZES);
+												  "Flight SQL transaction", ALLOCSET_SMALL_SIZES);
 
 	old_context = MemoryContextSwitchTo(context);
 	transaction =
@@ -1548,7 +1582,7 @@ flightsql_begin_cleanup(void)
 static int
 flightsql_cleanup_timeout(int configured_timeout)
 {
-	instr_time now;
+	instr_time	now;
 	int			remaining;
 
 	Assert(flightsql_cleanup_active);
@@ -1563,8 +1597,8 @@ flightsql_cleanup_timeout(int configured_timeout)
 
 static void
 flightsql_finish_remote_transaction(
-	FlightSqlRemoteTransaction *transaction, bool commit,
-	bool error_on_failure)
+									FlightSqlRemoteTransaction *transaction, bool commit,
+									bool error_on_failure)
 {
 	char	   *error;
 	int			timeout_ms = 0;
@@ -1580,11 +1614,11 @@ flightsql_finish_remote_transaction(
 				 errhint("Roll back the Greengage transaction.")));
 	if (!commit)
 		timeout_ms = flightsql_cleanup_timeout(
-			af_get_url_int_option(transaction->url, "timeout_ms", -1, -1, INT_MAX));
+											   af_get_url_int_option(transaction->url, "timeout_ms", -1, -1, INT_MAX));
 	error = timeout_ms < 0 ? pstrdup("Flight SQL cleanup deadline exceeded") :
 		af_flightsql_end_transaction(
-			transaction->url, transaction->transaction_id, commit,
-			timeout_ms, &transaction->security_options);
+									 transaction->url, transaction->transaction_id, commit,
+									 timeout_ms, &transaction->security_options);
 	if (error == NULL)
 	{
 		transaction->finished = true;
@@ -1606,30 +1640,27 @@ flightsql_finish_remote_transaction(
 	transaction->finished = true;
 }
 
-static void
+static FlightSqlRemotePlan *
 flightsql_register_remote_plan(
-	QueryDesc *owner_query_desc, const char *url,
-	const char *serialized_plan,
-	const char *plan_id, int timeout_ms, int max_plan_bytes,
-	const ArrowFlightSecurityOptions *security)
+							   QueryDesc *owner_query_desc, const char *url,
+							   int timeout_ms, int max_plan_bytes,
+							   const ArrowFlightSecurityOptions *security)
 {
 	MemoryContext old_context;
+	MemoryContext context;
 	FlightSqlRemotePlan *plan;
 
-	if (owner_query_desc == NULL || serialized_plan == NULL ||
-		serialized_plan[0] == '\0' || plan_id == NULL ||
-		plan_id[0] == '\0')
-		elog(ERROR, "flightsql_fdw received an invalid MPP plan");
+	Assert(owner_query_desc != NULL);
+	flightsql_ensure_xact_callbacks();
 
-	MemoryContext context = AllocSetContextCreate(TopTransactionContext,
-		"Flight SQL ingest plan", ALLOCSET_SMALL_SIZES);
+	context = AllocSetContextCreate(TopTransactionContext,
+									"Flight SQL ingest plan", ALLOCSET_SMALL_SIZES);
 
 	old_context = MemoryContextSwitchTo(context);
 	plan = (FlightSqlRemotePlan *) palloc0(sizeof(*plan));
 	plan->context = context;
 	plan->owner_query_desc = owner_query_desc;
 	plan->url = pstrdup(url);
-	plan->serialized_plan = pstrdup(serialized_plan);
 	plan->timeout_ms = timeout_ms;
 	plan->max_plan_bytes = max_plan_bytes;
 	plan->security_options.tls_ca_file =
@@ -1652,17 +1683,17 @@ flightsql_register_remote_plan(
 	flightsql_remote_plans = plan;
 	MemoryContextSwitchTo(old_context);
 
-	flightsql_ensure_xact_callbacks();
+	return plan;
 }
 
 static void
 flightsql_finish_remote_plan(
-	FlightSqlRemotePlan *plan, bool complete, bool error_on_failure)
+							 FlightSqlRemotePlan *plan, bool complete, bool error_on_failure)
 {
 	char	   *error;
 	int			timeout_ms;
 
-	if (plan == NULL || plan->finished)
+	if (plan == NULL || plan->finished || plan->serialized_plan == NULL)
 		return;
 
 	timeout_ms = complete ? plan->timeout_ms :
@@ -1670,11 +1701,11 @@ flightsql_finish_remote_plan(
 	error = !complete && timeout_ms < 0 ?
 		pstrdup("Flight SQL cleanup deadline exceeded") : complete ?
 		af_flightsql_mpp_complete_plan(
-			plan->url, plan->serialized_plan, timeout_ms,
-			plan->max_plan_bytes, &plan->security_options) :
+									   plan->url, plan->serialized_plan, timeout_ms,
+									   plan->max_plan_bytes, &plan->security_options) :
 		af_flightsql_mpp_abort_plan(
-			plan->url, plan->serialized_plan, timeout_ms,
-			plan->max_plan_bytes, &plan->security_options);
+									plan->url, plan->serialized_plan, timeout_ms,
+									plan->max_plan_bytes, &plan->security_options);
 	if (error == NULL)
 	{
 		plan->finished = true;
@@ -1740,12 +1771,12 @@ flightsql_generate_operation_id(void)
 	bytes[6] = (bytes[6] & 0x0f) | 0x40;
 	bytes[8] = (bytes[8] & 0x3f) | 0x80;
 	return psprintf(
-		"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
-		"%02x%02x%02x%02x%02x%02x",
-		bytes[0], bytes[1], bytes[2], bytes[3],
-		bytes[4], bytes[5], bytes[6], bytes[7],
-		bytes[8], bytes[9], bytes[10], bytes[11],
-		bytes[12], bytes[13], bytes[14], bytes[15]);
+					"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+					"%02x%02x%02x%02x%02x%02x",
+					bytes[0], bytes[1], bytes[2], bytes[3],
+					bytes[4], bytes[5], bytes[6], bytes[7],
+					bytes[8], bytes[9], bytes[10], bytes[11],
+					bytes[12], bytes[13], bytes[14], bytes[15]);
 }
 
 static void
@@ -1776,7 +1807,7 @@ flightsql_xact_callback(XactEvent event, void *arg)
 				 transaction != NULL;
 				 transaction = transaction->next)
 				flightsql_finish_remote_transaction(
-					transaction, true, true);
+													transaction, true, true);
 			break;
 
 		case XACT_EVENT_PRE_PREPARE:
@@ -1789,6 +1820,8 @@ flightsql_xact_callback(XactEvent event, void *arg)
 
 		case XACT_EVENT_ABORT:
 		case XACT_EVENT_PARALLEL_ABORT:
+			/* Stop local RPCs before rolling back their remote transaction. */
+			af_resource_abort(TopTransactionResourceOwner);
 			flightsql_begin_cleanup();
 			for (plan = flightsql_remote_plans;
 				 plan != NULL;
@@ -1798,7 +1831,7 @@ flightsql_xact_callback(XactEvent event, void *arg)
 				 transaction != NULL;
 				 transaction = transaction->next)
 				flightsql_finish_remote_transaction(
-					transaction, false, false);
+													transaction, false, false);
 			flightsql_remote_transactions = NULL;
 			flightsql_remote_plans = NULL;
 			flightsql_cleanup_active = false;
@@ -1830,7 +1863,11 @@ flightsql_subxact_callback(SubXactEvent event,
 		event != SUBXACT_EVENT_ABORT_SUB)
 		return;
 	if (event == SUBXACT_EVENT_ABORT_SUB)
+	{
+		/* Parent cursors survive a rolled-back savepoint. */
+		af_resource_abort(CurTransactionResourceOwner);
 		flightsql_begin_cleanup();
+	}
 	while (*plan_link != NULL)
 	{
 		FlightSqlRemotePlan *plan = *plan_link;
@@ -1888,7 +1925,7 @@ flightsql_subxact_callback(SubXactEvent event,
 			bool		previous_failure = transaction->failed;
 			int			timeout_ms = 0;
 			int			configured_timeout = af_get_url_int_option(
-				transaction->url, "timeout_ms", -1, -1, INT_MAX);
+																   transaction->url, "timeout_ms", -1, -1, INT_MAX);
 
 			if (release && transaction->failed)
 				ereport(ERROR,
@@ -1899,14 +1936,14 @@ flightsql_subxact_callback(SubXactEvent event,
 				timeout_ms = flightsql_cleanup_timeout(configured_timeout);
 			error = timeout_ms < 0 ? pstrdup("Flight SQL cleanup deadline exceeded") :
 				af_flightsql_end_savepoint(transaction->url, savepoint->savepoint_id,
-										  release, timeout_ms, &transaction->security_options);
+										   release, timeout_ms, &transaction->security_options);
 			/* Flight SQL rollback preserves the savepoint, unlike release. */
 			if (!release && error == NULL)
 			{
 				timeout_ms = flightsql_cleanup_timeout(configured_timeout);
 				error = timeout_ms < 0 ? pstrdup("Flight SQL cleanup deadline exceeded") :
 					af_flightsql_end_savepoint(transaction->url, savepoint->savepoint_id,
-											  true, timeout_ms, &transaction->security_options);
+											   true, timeout_ms, &transaction->security_options);
 			}
 			if (error != NULL)
 			{
@@ -2012,8 +2049,8 @@ flightsql_get_merged_int_option(List *table_options, List *server_options,
 								int min_value, int max_value)
 {
 	char	   *value = flightsql_get_merged_option(table_options,
-												  server_options,
-												  name);
+													server_options,
+													name);
 
 	return value == NULL ?
 		default_value :
@@ -2038,7 +2075,7 @@ flightsql_validate_endpoint_location_allowlist(const char *value,
 											   bool tls_enabled)
 {
 	const char *expected_scheme = tls_enabled ?
-		"grpc+tls://" : "grpc+tcp://";
+	"grpc+tls://" : "grpc+tcp://";
 	const Size	expected_scheme_len = strlen(expected_scheme);
 	const char *entry = value;
 
@@ -2099,8 +2136,8 @@ flightsql_validate_endpoint_location_allowlist(const char *value,
 		if (*authority == '[')
 		{
 			const char *closing_bracket =
-				(const char *) memchr(authority, ']',
-									 entry_len - expected_scheme_len);
+			(const char *) memchr(authority, ']',
+								  entry_len - expected_scheme_len);
 
 			if (closing_bracket == NULL || closing_bracket == authority + 1 ||
 				closing_bracket + 1 >= entry + entry_len ||
@@ -2188,7 +2225,9 @@ flightsql_connection_url(Oid foreigntableid)
 	char	   *tls = flightsql_get_option(server->options, "tls");
 	char	   *timeout = flightsql_get_option(server->options, "timeout_ms");
 	char	   *read_timeout = flightsql_get_option(server->options,
-													 "read_timeout_ms");
+													"read_timeout_ms");
+	char	   *max_batch_bytes = flightsql_get_merged_option(
+															  table->options, server->options, "max_batch_bytes");
 	StringInfoData url;
 	bool		has_query = false;
 
@@ -2211,8 +2250,14 @@ flightsql_connection_url(Oid foreigntableid)
 		has_query = true;
 	}
 	if (read_timeout != NULL)
+	{
 		appendStringInfo(&url, "%cread_timeout_ms=%s", has_query ? '&' : '?',
 						 read_timeout);
+		has_query = true;
+	}
+	if (max_batch_bytes != NULL)
+		appendStringInfo(&url, "%cmax_batch_bytes=%s", has_query ? '&' : '?',
+						 max_batch_bytes);
 	return url.data;
 }
 
@@ -2222,8 +2267,8 @@ flightsql_predicate_pushdown_enabled(Oid foreigntableid)
 	ForeignTable *table = GetForeignTable(foreigntableid);
 	ForeignServer *server = GetForeignServer(table->serverid);
 	char	   *value = flightsql_get_merged_option(table->options,
-												   server->options,
-												   "predicate_pushdown");
+													server->options,
+													"predicate_pushdown");
 
 	return value == NULL ?
 		true :
@@ -2254,7 +2299,7 @@ flightsql_projected_attrs(RelOptInfo *baserel, Index scan_relid,
 	while ((member = bms_next_member(attrs_used, member)) >= 0)
 	{
 		AttrNumber	attnum =
-			(AttrNumber) (member + FirstLowInvalidHeapAttributeNumber);
+		(AttrNumber) (member + FirstLowInvalidHeapAttributeNumber);
 
 		if (attnum > 0)
 			result = lappend(result, makeInteger(attnum));
@@ -2272,15 +2317,15 @@ flightsql_build_query(Oid foreigntableid, List *projected_attrs,
 	Relation	rel = table_open(foreigntableid, NoLock);
 	TupleDesc	tupdesc = RelationGetDescr(rel);
 	char	   *table_name =
-		flightsql_get_option(table->options, "table_name");
+	flightsql_get_option(table->options, "table_name");
 	char	   *schema_name =
-		flightsql_get_option(table->options, "schema_name");
+	flightsql_get_option(table->options, "schema_name");
 	char	   *catalog_name =
-		flightsql_get_option(table->options, "catalog_name");
+	flightsql_get_option(table->options, "catalog_name");
 	StringInfoData sql;
 	bool		first = true;
 	bool		select_all = list_length(projected_attrs) == 1 &&
-		intVal(linitial(projected_attrs)) == AF_FDW_PROJECT_ALL;
+	intVal(linitial(projected_attrs)) == AF_FDW_PROJECT_ALL;
 	int			readable_columns = 0;
 	ListCell   *lc;
 
@@ -2324,9 +2369,9 @@ flightsql_build_query(Oid foreigntableid, List *projected_attrs,
 			int			attnum = intVal(lfirst(lc));
 			Form_pg_attribute attr = TupleDescAttr(tupdesc, attnum - 1);
 			List	   *column_options =
-				GetForeignColumnOptions(foreigntableid, attnum);
+			GetForeignColumnOptions(foreigntableid, attnum);
 			char	   *column_name =
-				flightsql_get_option(column_options, "column_name");
+			flightsql_get_option(column_options, "column_name");
 
 			if (column_name == NULL)
 				column_name = NameStr(attr->attname);
@@ -2357,8 +2402,8 @@ flightsql_build_query(Oid foreigntableid, List *projected_attrs,
 
 static void
 flightsql_init_projection(ArrowFlightSqlFdwExecState *state,
-						   TupleDesc tupdesc, List *projected_attrs,
-						   bool project_all)
+						  TupleDesc tupdesc, List *projected_attrs,
+						  bool project_all)
 {
 	ListCell   *lc;
 

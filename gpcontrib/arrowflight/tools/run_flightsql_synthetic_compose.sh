@@ -69,6 +69,8 @@ compose up -d --no-deps --wait --wait-timeout 300 \
   flightsql-synthetic-required-fail \
   flightsql-synthetic-delay \
   flightsql-synthetic-secure \
+  flightsql-ownership \
+  flightsql-cache \
   flightsql-mpp-control \
   flightsql-mpp-fail-control \
   flightsql-mpp-no-cluster-control \
@@ -85,6 +87,8 @@ for service in \
   flightsql-synthetic-required-fail \
   flightsql-synthetic-delay \
   flightsql-synthetic-secure \
+  flightsql-ownership \
+  flightsql-cache \
   flightsql-mpp-control \
   flightsql-mpp-fail-control \
   flightsql-mpp-no-cluster-control \
@@ -136,6 +140,8 @@ compose exec -T greengage bash -lc "
     make -s installcheck USE_ARROW_FLIGHT=1
     bash tools/run_flightsql_mpp_route_test.sh
     bash tools/run_flightsql_read_client_test.sh
+    bash tools/run_flightsql_reader_test.sh
+    bash tools/run_flightsql_writer_test.sh
     bash tools/run_flightsql_synthetic_integration.sh
     bash tools/run_flightsql_schema_integration.sh
     bash tools/run_flightsql_timeout_integration.sh
@@ -151,6 +157,15 @@ compose exec -T greengage bash -lc "
     FLIGHTSQL_TXN_SP_DELAY_HOST=flightsql-txn-faults \
     FLIGHTSQL_TXN_REQUIRE_FAULTS=1 \
       bash tools/run_flightsql_transaction_integration.sh
+    bash tools/run_flightsql_review_integration.sh
+    bash tools/run_flightsql_interval_integration.sh
+    bash tools/run_flightsql_permissions_integration.sh
+    bash tools/run_flightsql_query_ownership_integration.sh
+    bash tools/run_flightsql_encoding_integration.sh
+    bash tools/run_flightsql_writer_review_integration.sh
+    bash tools/run_flightsql_writer_ownership_integration.sh
+    bash tools/run_flightsql_cache_integration.sh
+    bash tools/run_flightsql_resource_integration.sh
   '
 "
 
@@ -189,6 +204,8 @@ for service in \
   flightsql-synthetic-required-fail \
   flightsql-synthetic-delay \
   flightsql-synthetic-secure \
+  flightsql-ownership \
+  flightsql-cache \
   flightsql-mpp-control \
   flightsql-mpp-fail-control \
   flightsql-mpp-no-cluster-control \

@@ -1,6 +1,6 @@
 /*-------------------------------------------------------------------------
  *
- * arrowflight_common.cpp
+ * arrowflight_common.c
  *	  URL, option, and type helpers for the Flight SQL extension.
  *
  *-------------------------------------------------------------------------
@@ -8,8 +8,6 @@
 
 #include "arrowflight_internal.h"
 
-extern "C"
-{
 
 #include "catalog/pg_type.h"
 #include "fmgr.h"
@@ -19,7 +17,6 @@ extern "C"
 #include "utils/timestamp.h"
 #include "utils/uuid.h"
 
-}
 
 #include <errno.h>
 #include <limits.h>
@@ -246,6 +243,133 @@ af_type_is_enum(Oid typid)
 	return get_typtype(typid) == TYPTYPE_ENUM;
 }
 
+/*
+ * PostgreSQL 12's verifier examines ASCII one byte at a time. Accept only bytes
+ * 1..127 here; NUL or any high bit falls back to the normal validation below.
+ * Subtracting one from each byte sets its high bit for a zero byte. A borrow
+ * into a neighbouring byte is harmless: the zero already requires fallback.
+ * memcpy avoids alignment/aliasing assumptions and never reads past len.
+ */
+static bool
+af_utf8_is_ascii(const char *data, int32 len)
+{
+	const uint64 ones = UINT64CONST(0x0101010101010101);
+	const uint64 highbits = UINT64CONST(0x8080808080808080);
+
+	while (len >= 4 * (int32) sizeof(uint64))
+	{
+		uint64		words[4];
+
+		memcpy(words, data, sizeof(words));
+		if ((words[0] | (words[0] - ones) |
+			 words[1] | (words[1] - ones) |
+			 words[2] | (words[2] - ones) |
+			 words[3] | (words[3] - ones)) & highbits)
+			return false;
+		data += sizeof(words);
+		len -= sizeof(words);
+	}
+	while (len >= (int32) sizeof(uint64))
+	{
+		uint64		word;
+
+		memcpy(&word, data, sizeof(word));
+		if ((word | (word - ones)) & highbits)
+			return false;
+		data += sizeof(word);
+		len -= sizeof(word);
+	}
+	while (len-- > 0)
+	{
+		unsigned char ch = (unsigned char) *data++;
+
+		if (ch == 0 || IS_HIGHBIT_SET(ch))
+			return false;
+	}
+	return true;
+}
+
+/*
+ * Arrow strings are UTF-8, independent of client_encoding.  A validated view
+ * avoids a temporary copy when the database uses UTF-8.  The caller must keep
+ * the source alive until it has consumed the view; only *allocation is owned
+ * by the current memory context.  A borrowed view need not be NUL-terminated.
+ */
+static const char *
+af_convert_text_view(const char *data, int32 len, int source_encoding,
+					 int target_encoding, int32 *out_len, char **allocation)
+{
+	char	   *converted;
+
+	*allocation = NULL;
+	if (len < 0 || (data == NULL && len != 0))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_EXCEPTION),
+				 errmsg("invalid Arrow Flight text payload")));
+	if (len == 0)
+	{
+		*out_len = 0;
+		return "";
+	}
+	if (source_encoding != PG_UTF8 || !af_utf8_is_ascii(data, len))
+	{
+		if (memchr(data, '\0', len) != NULL)
+			ereport(ERROR,
+					(errcode(ERRCODE_CHARACTER_NOT_IN_REPERTOIRE),
+					 errmsg("Arrow Flight text contains a NUL byte")));
+		(void) pg_verify_mbstr(source_encoding, data, len, false);
+	}
+	if (source_encoding == target_encoding)
+	{
+		*out_len = len;
+		return data;
+	}
+	converted = (char *) pg_do_encoding_conversion(
+												   (unsigned char *) data, len, source_encoding, target_encoding);
+	if (converted == data)
+	{
+		*out_len = len;
+		return data;
+	}
+	*out_len = strlen(converted);
+	*allocation = converted;
+	return converted;
+}
+
+const char *
+af_from_utf8_view(const char *data, int32 len, int32 *out_len,
+				  char **allocation)
+{
+	return af_convert_text_view(data, len, PG_UTF8, GetDatabaseEncoding(),
+								out_len, allocation);
+}
+
+const char *
+af_to_utf8_view(const char *data, int32 len, int32 *out_len, char **allocation)
+{
+	return af_convert_text_view(data, len, GetDatabaseEncoding(), PG_UTF8,
+								out_len, allocation);
+}
+
+/* Cold callers need an owned, NUL-terminated result, including UTF8 -> UTF8. */
+char *
+af_from_utf8(const char *data, int32 len, int32 *out_len)
+{
+	char	   *allocation;
+	const char *view = af_from_utf8_view(data, len, out_len, &allocation);
+
+	return allocation != NULL ? allocation : pnstrdup(view, *out_len);
+}
+
+char *
+af_to_utf8(const char *data, int32 len, int32 *out_len)
+{
+	char	   *allocation;
+	const char *view = af_to_utf8_view(data, len, out_len, &allocation);
+
+	return allocation != NULL ? allocation : pnstrdup(view, *out_len);
+}
+
 Datum
 af_input_text_datum(Form_pg_attribute attr, const char *data, int32 len)
 {
@@ -254,6 +378,19 @@ af_input_text_datum(Form_pg_attribute attr, const char *data, int32 len)
 	FmgrInfo	input_finfo;
 	char	   *value;
 	Datum		result;
+
+	/* This helper consumes database-encoded bytes, after af_from_utf8(). */
+	if (len < 0 || memchr(data, '\0', len) != NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_CHARACTER_NOT_IN_REPERTOIRE),
+				 errmsg("invalid Arrow Flight text payload")));
+	(void) pg_verify_mbstr(GetDatabaseEncoding(), data, len, false);
+	if (attr->atttypid == BPCHAROID && attr->atttypmod >= VARHDRSZ &&
+		pg_mbstrlen_with_len(data, len) > attr->atttypmod - VARHDRSZ)
+		ereport(ERROR,
+				(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
+				 errmsg("value too long for type character(%d)",
+						attr->atttypmod - VARHDRSZ)));
 
 	getTypeInputInfo(attr->atttypid, &typinput, &typioparam);
 	fmgr_info(typinput, &input_finfo);
@@ -269,38 +406,23 @@ af_input_text_datum(Form_pg_attribute attr, const char *data, int32 len)
 Datum
 af_input_varchar_datum(Form_pg_attribute attr, const char *data, int32 len)
 {
-	int32		out_len = len;
-
 	if (attr->atttypid != VARCHAROID)
 		elog(ERROR, "af_input_varchar_datum called for non-varchar type");
 
-	if (len < 0)
+	if (len < 0 || memchr(data, '\0', len) != NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_DATA_EXCEPTION),
 				 errmsg("invalid varchar payload length %d", len)));
 
-	if (attr->atttypmod >= (int32) VARHDRSZ)
-	{
-		int32		maxlen = attr->atttypmod - VARHDRSZ;
+	(void) pg_verify_mbstr(GetDatabaseEncoding(), data, len, false);
+	if (attr->atttypmod >= (int32) VARHDRSZ &&
+		pg_mbstrlen_with_len(data, len) > attr->atttypmod - VARHDRSZ)
+		ereport(ERROR,
+				(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
+				 errmsg("value too long for type character varying(%d)",
+						attr->atttypmod - VARHDRSZ)));
 
-		if (len > maxlen)
-		{
-			int			mbmaxlen = pg_mbcharcliplen(data, len, maxlen);
-
-			for (int j = mbmaxlen; j < len; j++)
-			{
-				if (data[j] != ' ')
-					ereport(ERROR,
-							(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
-							 errmsg("value too long for type character varying(%d)",
-									maxlen)));
-			}
-
-			out_len = mbmaxlen;
-		}
-	}
-
-	return PointerGetDatum(cstring_to_text_with_len(data, out_len));
+	return PointerGetDatum(cstring_to_text_with_len(data, len));
 }
 
 char *

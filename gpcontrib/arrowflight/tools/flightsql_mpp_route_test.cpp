@@ -13,85 +13,6 @@
 #include "flightsql_mpp.pb.h"
 #include "../src/flightsql_mpp.cpp"
 
-/* PG shims exercise the exported C++/ereport boundary without a backend. */
-#undef vsnprintf
-namespace
-{
-char pg_error[2048];
-bool fail_pg_allocation = false;
-}
-
-extern "C"
-{
-MemoryContext CurrentMemoryContext = nullptr;
-sigjmp_buf *PG_exception_stack = nullptr;
-ErrorContextCallback *error_context_stack = nullptr;
-
-bool
-errstart(int, const char *)
-{
-	if (std::current_exception() != nullptr)
-		throw std::runtime_error("ereport called with a live C++ exception");
-	return true;
-}
-
-void errcode(int) {}
-
-void
-errmsg(const char *format, ...)
-{
-	va_list args;
-	va_start(args, format);
-	vsnprintf(pg_error, sizeof(pg_error), format, args);
-	va_end(args);
-}
-
-void
-errfinish(const char *, int, const char *)
-{
-	if (PG_exception_stack != nullptr)
-		siglongjmp(*PG_exception_stack, 1);
-	throw std::runtime_error(pg_error);
-}
-
-void *
-palloc_extended(Size size, int flags)
-{
-	if ((flags & MCXT_ALLOC_NO_OOM) == 0)
-		throw std::runtime_error("C++ allocation may longjmp on OOM");
-	return fail_pg_allocation ? nullptr : malloc(size);
-}
-
-char *
-pstrdup(const char *value)
-{
-	if (std::current_exception() != nullptr)
-		throw std::runtime_error("pstrdup called with a live C++ exception");
-	return strdup(value);
-}
-
-ErrorData *
-CopyErrorData()
-{
-	ErrorData *error = (ErrorData *) calloc(1, sizeof(ErrorData));
-	error->message = strdup(pg_error);
-	return error;
-}
-
-void FreeErrorData(ErrorData *error) { free(error->message); free(error); }
-void FlushErrorState() {}
-}
-
-void
-af_parse_flight_connection(const char *url, ArrowFlightConnection *origin)
-{
-	if (url == nullptr || strcmp(url, "arrowflight://control:9020") != 0)
-		ereport(ERROR, (errmsg("invalid test origin")));
-	memset(origin, 0, sizeof(*origin));
-	strcpy(origin->host, "control");
-	origin->port = 9020;
-}
-
 namespace
 {
 
@@ -258,65 +179,208 @@ TestAbortTimeout()
 }
 
 void
-TestPgBoundary()
+TestRuntimeBoundary()
 {
-	const char *url = "arrowflight://control:9020";
-	ArrowFlightSecurityOptions security{};
-	char ca_file[] = "unused-ca";
-	security.tls_ca_file = ca_file;
-	ExpectError([&] { (void) af_flightsql_mpp_action_supported(url, 1, &security); },
-				"action discovery failed: Flight SQL TLS/auth options require tls=true");
-	ExpectError([&] {
-		(void) af_flightsql_mpp_create_plan(url, nullptr, nullptr, nullptr,
-			nullptr, nullptr, nullptr, nullptr, 0, nullptr, 0, 1, 1024,
-			nullptr, nullptr, nullptr);
-	}, "plan creation failed: Flight SQL MPP create arguments are invalid");
+    AFMppRequest request{};
+    strcpy(request.origin.host, "control");
+    request.origin.port = 9020;
+    request.timeout_ms = 1;
+    request.max_plan_bytes = 1024;
+    AFMppOutput result{};
+    char error[2048];
+    char ca_file[] = "unused-ca";
+    request.security.tls_ca_file = ca_file;
+    request.operation = AF_MPP_SUPPORTED;
+    Check(!af_mpp_runtime_run(&request, &result, error, sizeof(error)),
+          "insecure authentication accepted");
+    Check(std::string(error).find("TLS/auth options require tls=true") != std::string::npos,
+          "wrong TLS boundary error");
+    Check(result.owner == nullptr, "failed runtime leaked result ownership");
+    request.security = {};
+    request.operation = AF_MPP_CREATE;
+    Check(!af_mpp_runtime_run(&request, &result, error, sizeof(error)),
+          "invalid create arguments accepted");
+    Check(std::string(error).find("arguments are invalid") != std::string::npos,
+          "wrong argument boundary error");
 
-	mpp::DispatchedMppIngestPlan dispatched;
-	*dispatched.mutable_response() = Plan({"grpc+tcp://worker:9021"});
-	dispatched.set_client_operation_id("operation");
-	dispatched.set_schema_fingerprint("fingerprint");
-	dispatched.set_segment_count(1);
-	std::string serialized = EncodeBase64(dispatched.SerializeAsString());
-	ArrowFlightSqlMppRoute route{};
-	ExpectError([&] {
-		af_flightsql_mpp_select_route(url, serialized.c_str(), 0, 1, nullptr, &route);
-	}, "route selection failed: Flight SQL MPP route location is not allowed");
-	Check(route.url == nullptr, "rejected route populated output");
-	char allowlist[] = "grpc+tcp://worker:9021";
-	security = {};
-	security.endpoint_location_allowlist = allowlist;
-	af_flightsql_mpp_select_route(url, serialized.c_str(), 0, 1, &security, &route);
-	Check(std::string(route.url) == "arrowflight://worker:9021?tls=false",
-		  "QE did not select an allowlisted route");
-	free(route.url);
-	free(route.plan_id);
-	free(route.route_token);
-	free(route.client_operation_id);
-	free(route.schema_fingerprint);
-	free(route.worker_id);
-	memset(&route, 0, sizeof(route));
+    mpp::DispatchedMppIngestPlan dispatched;
+    *dispatched.mutable_response() = Plan({"grpc+tcp://worker:9021"});
+    dispatched.set_client_operation_id("operation");
+    dispatched.set_schema_fingerprint("fingerprint");
+    dispatched.set_segment_count(1);
+    std::string serialized = EncodeBase64(dispatched.SerializeAsString());
+    request.operation = AF_MPP_SELECT;
+    request.serialized_plan = serialized.c_str();
+    request.segment_count = 1;
+    Check(!af_mpp_runtime_run(&request, &result, error, sizeof(error)),
+          "untrusted route accepted");
+    Check(std::string(error).find("not allowed") != std::string::npos,
+          "wrong route boundary error");
+    char allowlist[] = "grpc+tcp://worker:9021";
+    request.security.endpoint_location_allowlist = allowlist;
+    Check(af_mpp_runtime_run(&request, &result, error, sizeof(error)),
+          "allowlisted route rejected");
+    Check(std::string(result.route.url) == "arrowflight://worker:9021?tls=false",
+          "wrong selected route");
+    af_mpp_runtime_free(&result);
+    Check(result.owner == nullptr, "free did not clear runtime ownership");
+    af_mpp_runtime_free(&result);
 
-	fail_pg_allocation = true;
-	ExpectError([&] {
-		af_flightsql_mpp_select_route(url, serialized.c_str(), 0, 1, &security, &route);
-	}, "route selection failed:");
-	fail_pg_allocation = false;
-	Check(route.url == nullptr, "failed allocation populated route");
+    for (auto operation : {AF_MPP_COMPLETE, AF_MPP_ABORT})
+    {
+        request.operation = operation;
+        request.serialized_plan = "not-base64";
+        Check(!af_mpp_runtime_run(&request, &result, error, sizeof(error)),
+              "invalid dispatched plan accepted");
+        Check(std::string(error).find("base64") != std::string::npos,
+              "wrong dispatched plan error");
+    }
+}
 
-	for (auto action : {af_flightsql_mpp_complete_plan, af_flightsql_mpp_abort_plan})
-	{
-		char *error = action(url, "not-base64", 1, 1024, nullptr);
-		Check(error != nullptr, "bad dispatched plan accepted");
-		Check(std::string(error).find("base64") != std::string::npos,
-			  "wrong dispatched plan error");
-		free(error);
-		error = action("invalid-origin", serialized.c_str(), 1, 1024, nullptr);
-		Check(error != nullptr && std::string(error) == "invalid test origin",
-			  "PG origin error was not converted to callback result");
-		free(error);
-		Check(PG_exception_stack == nullptr, "PG error boundary was not restored");
-	}
+void
+TestWireRouteLimit()
+{
+    auto response = Plan({"grpc+tcp://worker:9021"});
+    ValidateWireRouteCount(response.SerializeAsString(), 5, 1);
+    Check(true, "valid route count rejected before parsing");
+    response.add_routes();
+    ExpectError([&] { ValidateWireRouteCount(response.SerializeAsString(), 5, 1); },
+                "too many routes");
+    ExpectError([&] { ValidateWireRouteCount(std::string("\x2a\xff", 2), 5, 1); },
+                "not valid Protobuf");
+    ExpectError([&] { ValidateWireRouteCount(std::string("\x00", 1), 5, 1); },
+                "not valid Protobuf");
+}
+
+class FailingResultStream : public arrow::flight::ResultStream
+{
+public:
+    explicit FailingResultStream(std::string bytes) : bytes_(std::move(bytes)) {}
+    arrow::Result<std::unique_ptr<arrow::flight::Result>> Next() override
+    {
+        if (sent_)
+            return arrow::Status::Invalid("failure after create response");
+        sent_ = true;
+        return std::make_unique<arrow::flight::Result>(
+            arrow::flight::Result{arrow::Buffer::FromString(bytes_)});
+    }
+private:
+    std::string bytes_;
+    bool sent_ = false;
+};
+
+class CreateCleanupServer : public arrow::flight::FlightServerBase
+{
+public:
+    enum Mode { TooManyRoutes, MalformedRoutes, OversizedBody, OversizedToken,
+                ExtraResult, TrailingFailure };
+    std::atomic<Mode> mode{TooManyRoutes};
+    std::atomic<int> aborts{0};
+
+    arrow::Status DoAction(const arrow::flight::ServerCallContext&,
+                          const arrow::flight::Action& action,
+                          std::unique_ptr<arrow::flight::ResultStream>* results) override
+    {
+        if (action.type == AF_FLIGHT_SQL_MPP_ABORT_ACTION)
+        {
+            mpp::MppIngestPlanRequest request;
+            if (!request.ParseFromArray(action.body->data(), action.body->size()) ||
+                request.client_operation_id() != "cleanup-operation" ||
+                request.plan_id() != "test-plan")
+                return arrow::Status::Invalid("wrong compensating abort identity");
+            ++aborts;
+            mpp::AbortMppIngestPlanResponse response;
+            response.set_protocol_version(AF_FLIGHT_SQL_MPP_PROTOCOL_VERSION);
+            response.set_plan_id(request.plan_id());
+            *results = std::make_unique<arrow::flight::SimpleResultStream>(
+                std::vector<arrow::flight::Result>{{arrow::Buffer::FromString(response.SerializeAsString())}});
+            return arrow::Status::OK();
+        }
+        if (action.type != AF_FLIGHT_SQL_MPP_CREATE_ACTION)
+            return arrow::Status::NotImplemented("unexpected test action");
+        const std::string location = "grpc+tcp://127.0.0.1:" + std::to_string(port());
+        auto response = Plan({location});
+        const Mode selected = mode.load();
+        if (selected == TooManyRoutes)
+            *response.add_routes() = response.routes(0);
+        if (selected == MalformedRoutes)
+            response.clear_routes();
+        if (selected == OversizedBody)
+            response.mutable_routes(0)->set_route_token(std::string(512, 'x'));
+        if (selected == OversizedToken)
+            response.mutable_routes(0)->set_route_token(std::string(AF_MAX_TOKEN_BYTES + 1, 'x'));
+        std::string bytes = response.SerializeAsString();
+        if (selected == MalformedRoutes)
+            bytes.append("\x2a\xff", 2);
+        if (selected == TrailingFailure)
+            *results = std::make_unique<FailingResultStream>(bytes);
+        else
+            *results = std::make_unique<arrow::flight::SimpleResultStream>(
+                std::vector<arrow::flight::Result>(selected == ExtraResult ? 2 : 1,
+                    {arrow::Buffer::FromString(bytes)}));
+        return arrow::Status::OK();
+    }
+};
+
+void
+TestCreateCleanup()
+{
+    auto bytes = Plan({"grpc+tcp://worker:9021"}).SerializeAsString();
+    auto identity = [](const std::string& value) {
+        return CreatedPlanId(reinterpret_cast<const uint8_t*>(value.data()), value.size());
+    };
+    Check(identity(bytes) == "test-plan", "lost bounded cleanup identity");
+    Check(identity(bytes + std::string("\x2a\xff", 2)) == "test-plan",
+          "malformed routes hid cleanup identity");
+    mpp::CreateMppIngestPlanResponse repeated;
+    repeated.set_plan_id("last-plan");
+    Check(identity(bytes + repeated.SerializeAsString()) == "last-plan",
+          "cleanup identity did not follow last-value Protobuf semantics");
+    repeated.set_plan_id(std::string(kMaxPlanIdBytes + 1, 'x'));
+    Check(identity(bytes + repeated.SerializeAsString()).empty(),
+          "oversized cleanup identity accepted");
+    Check(identity(bytes + std::string("\x12\xff", 2)).empty(),
+          "malformed replacement cleanup identity retained an old id");
+
+    CreateCleanupServer server;
+    auto location = arrow::flight::Location::ForGrpcTcp("127.0.0.1", 0).ValueOrDie();
+    Check(server.Init(arrow::flight::FlightServerOptions(location)).ok(), "start cleanup test server");
+    AFMppRequest request{};
+    request.operation = AF_MPP_CREATE;
+    strcpy(request.origin.host, "127.0.0.1");
+    request.origin.port = server.port();
+    request.client_operation_id = "cleanup-operation";
+    request.table_name = "test";
+    request.transaction_mode = AF_FLIGHT_SQL_WRITE_TRANSACTION_AUTO_COMMIT;
+    request.schema_ipc = "schema";
+    request.schema_ipc_len = 6;
+    const std::string fingerprint(64, '0');
+    request.schema_fingerprint = fingerprint.c_str();
+    request.segment_count = 1;
+    request.timeout_ms = 1000;
+    const std::vector<std::pair<CreateCleanupServer::Mode, std::string>> cases = {
+        {CreateCleanupServer::TooManyRoutes, "too many routes"},
+        {CreateCleanupServer::MalformedRoutes, "not valid Protobuf"},
+        {CreateCleanupServer::OversizedBody, "supported size"},
+        {CreateCleanupServer::OversizedToken, "token has invalid size"},
+        {CreateCleanupServer::ExtraResult, "more than one result"},
+        {CreateCleanupServer::TrailingFailure, "failure after create response"}};
+    int expected_aborts = 0;
+    for (const auto& [mode, expected] : cases)
+    {
+        server.mode = mode;
+        request.max_plan_bytes = mode == CreateCleanupServer::OversizedBody ? 128 : 16384;
+        AFMppOutput output{};
+        char error[2048];
+        Check(!af_mpp_runtime_run(&request, &output, error, sizeof(error)),
+              "invalid create response accepted");
+        Check(std::string(error).find(expected) != std::string::npos,
+              std::string("wrong create error: ") + error);
+        Check(output.owner == nullptr, "failed create retained output ownership");
+        Check(server.aborts == ++expected_aborts,
+              "created remote plan was not aborted after response validation failed");
+    }
+    Check(server.Shutdown().ok(), "stop cleanup test server");
 }
 
 } /* namespace */
@@ -329,7 +393,9 @@ main()
 		TestRouteUrl();
 		TestPlanLocations();
 		TestAbortTimeout();
-		TestPgBoundary();
+		TestRuntimeBoundary();
+		TestWireRouteLimit();
+		TestCreateCleanup();
 		std::cout << "Flight SQL MPP route validation: " << checks << " checks passed\n";
 		return 0;
 	}

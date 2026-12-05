@@ -1,6 +1,6 @@
 /*-------------------------------------------------------------------------
  *
- * flightsql_deparse.cpp
+ * flightsql_deparse.c
  *    Conservative predicate deparser for Arrow Flight SQL.
  *
  *-------------------------------------------------------------------------
@@ -8,8 +8,6 @@
 
 #include "arrowflight_internal.h"
 
-extern "C"
-{
 
 #include "catalog/pg_namespace.h"
 #include "catalog/pg_operator.h"
@@ -27,7 +25,6 @@ extern "C"
 
 #include <math.h>
 
-}
 
 #define FLIGHTSQL_MAX_IN_VALUES 1000
 
@@ -314,9 +311,10 @@ flightsql_comparison_is_safe(Oid left_type, Oid right_type,
 		return true;
 
 	/*
-	 * SQL numeric literals need not have PostgreSQL's type or precision on the
-	 * remote server.  Keep float/numeric comparisons (including IN) local:
-	 * local rechecks cannot recover rows discarded by an inexact remote filter.
+	 * SQL numeric literals need not have PostgreSQL's type or precision on
+	 * the remote server.  Keep float/numeric comparisons (including IN)
+	 * local: local rechecks cannot recover rows discarded by an inexact
+	 * remote filter.
 	 */
 
 	if (left == FLIGHTSQL_PREDICATE_BOOL &&
@@ -438,7 +436,7 @@ flightsql_array_is_safe(Node *node, Oid scalar_type, Oid input_collation)
 			return false;
 		element_type = ARR_ELEMTYPE(array);
 		get_typlenbyvalalign(element_type, &element_length,
-							&element_by_value, &element_alignment);
+							 &element_by_value, &element_alignment);
 		deconstruct_array(array, element_type, element_length,
 						  element_by_value, element_alignment,
 						  &values, &nulls, &count);
@@ -482,13 +480,13 @@ flightsql_expression_is_safe(Node *node, Index scan_relid,
 
 				return constant->consttype == BOOLOID &&
 					flightsql_literal_is_safe(constant->consttype,
-											 constant->constvalue,
-											 constant->constisnull);
+											  constant->constvalue,
+											  constant->constisnull);
 			}
 
 		case T_OpExpr:
 			{
-				OpExpr    *expression = (OpExpr *) node;
+				OpExpr	   *expression = (OpExpr *) node;
 				Node	   *left;
 				Node	   *right;
 				char		operator_name[NAMEDATALEN];
@@ -505,9 +503,9 @@ flightsql_expression_is_safe(Node *node, Index scan_relid,
 					 !get_func_leakproof(function_id)))
 					return false;
 				left = flightsql_strip_relabel(
-					(Node *) linitial(expression->args));
+											   (Node *) linitial(expression->args));
 				right = flightsql_strip_relabel(
-					(Node *) lsecond(expression->args));
+												(Node *) lsecond(expression->args));
 				if (!flightsql_operand_is_safe(left, scan_relid,
 											   &left_has_var) ||
 					!flightsql_operand_is_safe(right, scan_relid,
@@ -561,9 +559,9 @@ flightsql_expression_is_safe(Node *node, Index scan_relid,
 					return false;
 
 				foreach(lc, expression->args)
-				if (!flightsql_expression_is_safe(
-						(Node *) lfirst(lc), scan_relid,
-						require_leakproof, has_var))
+					if (!flightsql_expression_is_safe(
+													  (Node *) lfirst(lc), scan_relid,
+													  require_leakproof, has_var))
 					return false;
 				return true;
 			}
@@ -591,9 +589,9 @@ flightsql_expression_is_safe(Node *node, Index scan_relid,
 					return false;
 
 				left = flightsql_strip_relabel(
-					(Node *) linitial(expression->args));
+											   (Node *) linitial(expression->args));
 				right = flightsql_strip_relabel(
-					(Node *) lsecond(expression->args));
+												(Node *) lsecond(expression->args));
 				if (!IsA(left, Var) ||
 					!flightsql_operand_is_safe(left, scan_relid,
 											   &left_has_var) ||
@@ -753,8 +751,8 @@ flightsql_deparse_expression(Node *node, FlightSqlDeparseContext *context)
 			{
 				Var		   *var = (Var *) node;
 				char	   *column_name =
-					flightsql_column_name(context->foreigntableid,
-										  var->varattno);
+				flightsql_column_name(context->foreigntableid,
+									  var->varattno);
 
 				appendStringInfoString(context->buf,
 									   quote_identifier(column_name));
@@ -774,15 +772,15 @@ flightsql_deparse_expression(Node *node, FlightSqlDeparseContext *context)
 
 		case T_OpExpr:
 			{
-				OpExpr    *expression = (OpExpr *) node;
+				OpExpr	   *expression = (OpExpr *) node;
 				char	   *operator_name = get_opname(expression->opno);
 
 				appendStringInfoChar(context->buf, '(');
 				flightsql_deparse_expression(
-					(Node *) linitial(expression->args), context);
+											 (Node *) linitial(expression->args), context);
 				appendStringInfo(context->buf, " %s ", operator_name);
 				flightsql_deparse_expression(
-					(Node *) lsecond(expression->args), context);
+											 (Node *) lsecond(expression->args), context);
 				appendStringInfoChar(context->buf, ')');
 				pfree(operator_name);
 				return;
@@ -817,7 +815,7 @@ flightsql_deparse_expression(Node *node, FlightSqlDeparseContext *context)
 				BoolExpr   *expression = (BoolExpr *) node;
 				ListCell   *lc;
 				const char *separator =
-					expression->boolop == AND_EXPR ? " AND " : " OR ";
+				expression->boolop == AND_EXPR ? " AND " : " OR ";
 				bool		first = true;
 
 				appendStringInfoChar(context->buf, '(');
@@ -841,12 +839,12 @@ flightsql_deparse_expression(Node *node, FlightSqlDeparseContext *context)
 
 				appendStringInfoChar(context->buf, '(');
 				flightsql_deparse_expression(
-					(Node *) linitial(expression->args), context);
+											 (Node *) linitial(expression->args), context);
 				appendStringInfoString(context->buf,
 									   expression->useOr ?
 									   " IN (" : " NOT IN (");
 				flightsql_deparse_array(
-					(Node *) lsecond(expression->args), context);
+										(Node *) lsecond(expression->args), context);
 				appendStringInfoString(context->buf, "))");
 				return;
 			}
@@ -892,7 +890,7 @@ flightsql_deparse_array(Node *node, FlightSqlDeparseContext *context)
 		int			count;
 
 		get_typlenbyvalalign(element_type, &element_length,
-							&element_by_value, &element_alignment);
+							 &element_by_value, &element_alignment);
 		deconstruct_array(array, element_type, element_length,
 						  element_by_value, element_alignment,
 						  &values, &nulls, &count);

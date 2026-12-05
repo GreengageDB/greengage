@@ -20,6 +20,14 @@ HINT:  Use an integer value between -1 and 2147483647.
 ALTER SERVER flightsql_options_srv OPTIONS (SET read_timeout_ms 'invalid');
 ERROR:  invalid read_timeout_ms value "invalid"
 HINT:  Use an integer value between -1 and 2147483647.
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_batch_bytes '0');
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_batch_bytes '67108864');
+ERROR:  invalid max_batch_bytes value "67108864"
+HINT:  Use an integer value between 0 and 67043328.
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_batch_bytes '4096');
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_plan_bytes '67108865');
+ERROR:  invalid max_plan_bytes value "67108865"
+HINT:  Use an integer value between 1024 and 67108864.
 CREATE FOREIGN TABLE flightsql_bad_read_timeout (
     id int4
 )
@@ -224,9 +232,10 @@ WHERE label = 'one';
 --------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_options_check
+         Filter: (label = 'one'::text)
          Flight SQL query: SELECT remote_id AS id, label AS label FROM "default".events WHERE (label = 'one')
  Optimizer: GPORCA
-(4 rows)
+(5 rows)
 
 EXPLAIN (COSTS OFF)
 SELECT id
@@ -239,9 +248,10 @@ WHERE id >= 1
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_options_check
+         Filter: ((id >= 1) AND (id < 10) AND (label = 'one'::text) AND (NOT (label IS NULL)))
          Flight SQL query: SELECT remote_id AS id, label AS label FROM "default".events WHERE (remote_id >= 1) AND (remote_id < 10) AND (label = 'one') AND (NOT (label IS NULL))
  Optimizer: GPORCA
-(4 rows)
+(5 rows)
 
 EXPLAIN (COSTS OFF)
 SELECT id
@@ -251,9 +261,10 @@ WHERE id IN (1, 3, 5);
 -------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_options_check
+         Filter: (id = ANY ('{1,3,5}'::integer[]))
          Flight SQL query: SELECT remote_id AS id FROM "default".events WHERE (remote_id IN (1, 3, 5))
  Optimizer: GPORCA
-(4 rows)
+(5 rows)
 
 EXPLAIN (COSTS OFF)
 SELECT id
@@ -276,9 +287,10 @@ WHERE label = 'O''Reilly';
 --------------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_options_check
+         Filter: (label = 'O''Reilly'::text)
          Flight SQL query: SELECT remote_id AS id, label AS label FROM "default".events WHERE (label = 'O''Reilly')
  Optimizer: GPORCA
-(4 rows)
+(5 rows)
 
 EXPLAIN (COSTS OFF)
 SELECT id
@@ -301,9 +313,10 @@ WHERE id = 1 OR id = 2;
 -------------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_options_check
+         Filter: ((id = 1) OR (id = 2))
          Flight SQL query: SELECT remote_id AS id FROM "default".events WHERE ((remote_id = 1) OR (remote_id = 2))
  Optimizer: GPORCA
-(4 rows)
+(5 rows)
 
 EXPLAIN (COSTS OFF)
 SELECT id
@@ -327,7 +340,7 @@ WHERE id > 0
 --------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_options_check
-         Filter: (lower(label) = 'one'::text)
+         Filter: ((id > 0) AND (lower(label) = 'one'::text))
          Flight SQL query: SELECT remote_id AS id, label AS label FROM "default".events WHERE (remote_id > 0)
  Optimizer: GPORCA
 (5 rows)
@@ -371,7 +384,7 @@ WHERE active
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_predicate_types_check
-         Filter: ((amount = '1.5'::double precision) AND (exact_amount >= 10.25))
+         Filter: (active AND (amount = '1.5'::double precision) AND (exact_amount >= 10.25) AND (event_date >= '01-02-2025'::date) AND (event_timestamp < 'Thu Jan 02 12:34:56 2025'::timestamp without time zone))
          Flight SQL query: SELECT id AS id, active AS active, amount AS amount, exact_amount AS exact_amount, event_date AS event_date, event_timestamp AS event_timestamp FROM "default".predicate_types WHERE active AND (event_date >= DATE '2025-01-02') AND (event_timestamp < TIMESTAMP '2025-01-02 12:34:56')
  Optimizer: GPORCA
 (5 rows)
@@ -384,9 +397,10 @@ WHERE active IS UNKNOWN;
 -------------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_predicate_types_check
+         Filter: (active IS UNKNOWN)
          Flight SQL query: SELECT id AS id, active AS active FROM "default".predicate_types WHERE (active IS NULL)
  Optimizer: GPORCA
-(4 rows)
+(5 rows)
 
 -- A decimal-looking literal need not be exact on the remote SQL engine.
 EXPLAIN (COSTS OFF)
@@ -412,11 +426,11 @@ WHERE amount > 1.5
   AND event_timestamp < TIMESTAMP '2025-01-02 12:34:56.123456'
   AND zoned_timestamp IS NOT NULL
   AND fixed_label = 'fixed';
-                                                                                                                                    QUERY PLAN                                                                                                                                    
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                                                              QUERY PLAN                                                                                                                                               
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Foreign Scan on flightsql_predicate_types_check
-         Filter: ((amount > '1.5'::double precision) AND (active IS TRUE) AND (event_time < '12:34:56.123456'::time without time zone) AND (event_timestamp < 'Thu Jan 02 12:34:56.123456 2025'::timestamp without time zone) AND (fixed_label = 'fixed'::bpchar))
+         Filter: ((amount > '1.5'::double precision) AND (active IS TRUE) AND (event_time < '12:34:56.123456'::time without time zone) AND (event_timestamp < 'Thu Jan 02 12:34:56.123456 2025'::timestamp without time zone) AND (NOT (zoned_timestamp IS NULL)) AND (fixed_label = 'fixed'::bpchar))
          Flight SQL query: SELECT id AS id, active AS active, amount AS amount, event_time AS event_time, event_timestamp AS event_timestamp, zoned_timestamp AS zoned_timestamp, fixed_label AS fixed_label FROM "default".predicate_types WHERE (NOT (zoned_timestamp IS NULL))
  Optimizer: GPORCA
 (5 rows)
@@ -468,6 +482,12 @@ OPTIONS (
 );
 ERROR:  invalid batch_rows value "0"
 HINT:  Use an integer value between 1 and 2147483647.
+CREATE FOREIGN TABLE flightsql_bad_rows (id int4)
+SERVER flightsql_options_srv OPTIONS (table_name 'bad_rows', rows 'NaN');
+ERROR:  invalid rows value "NaN" for flightsql_fdw
+CREATE FOREIGN TABLE flightsql_bad_rows (id int4)
+SERVER flightsql_options_srv OPTIONS (table_name 'bad_rows', rows 'Infinity');
+ERROR:  invalid rows value "Infinity" for flightsql_fdw
 DROP FOREIGN TABLE flightsql_bad_array;
 DROP FOREIGN TABLE flightsql_bad_type;
 DROP FOREIGN TABLE flightsql_required_check;

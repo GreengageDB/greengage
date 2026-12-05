@@ -18,6 +18,11 @@ ALTER SERVER flightsql_options_srv OPTIONS (SET read_timeout_ms '-1');
 ALTER SERVER flightsql_options_srv OPTIONS (SET read_timeout_ms '-2');
 ALTER SERVER flightsql_options_srv OPTIONS (SET read_timeout_ms 'invalid');
 
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_batch_bytes '0');
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_batch_bytes '67108864');
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_batch_bytes '4096');
+ALTER SERVER flightsql_options_srv OPTIONS (SET max_plan_bytes '67108865');
+
 CREATE FOREIGN TABLE flightsql_bad_read_timeout (
     id int4
 )
@@ -339,6 +344,12 @@ OPTIONS (
     table_name 'bad_batch_rows',
     batch_rows '0'
 );
+
+CREATE FOREIGN TABLE flightsql_bad_rows (id int4)
+SERVER flightsql_options_srv OPTIONS (table_name 'bad_rows', rows 'NaN');
+
+CREATE FOREIGN TABLE flightsql_bad_rows (id int4)
+SERVER flightsql_options_srv OPTIONS (table_name 'bad_rows', rows 'Infinity');
 
 DROP FOREIGN TABLE flightsql_bad_array;
 DROP FOREIGN TABLE flightsql_bad_type;

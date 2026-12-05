@@ -284,6 +284,34 @@ services:
     command:
       - *flightsql-synthetic-command
 
+  flightsql-ownership:
+    <<: *flightsql-synthetic
+    hostname: flightsql-ownership
+    environment:
+      ARROWFLIGHT_BENCH_SEGMENTS: "3"
+      ARROWFLIGHT_BENCH_ENDPOINTS: "3"
+      ARROWFLIGHT_BENCH_ROWS_PER_SEGMENT: "1000"
+      ARROWFLIGHT_BENCH_BATCH_ROWS: "128"
+      ARROWFLIGHT_BENCH_LABEL_WIDTH: "24"
+      ARROWFLIGHT_BENCH_TRANSACTIONAL: "true"
+      FLIGHTSQL_SYNTHETIC_PORT: "9052"
+    command:
+      - *flightsql-synthetic-command
+
+  flightsql-cache:
+    <<: *flightsql-synthetic
+    hostname: flightsql-cache
+    environment:
+      ARROWFLIGHT_BENCH_SEGMENTS: "3"
+      ARROWFLIGHT_BENCH_ENDPOINTS: "3"
+      ARROWFLIGHT_BENCH_ROWS_PER_SEGMENT: "1000"
+      ARROWFLIGHT_BENCH_BATCH_ROWS: "128"
+      ARROWFLIGHT_BENCH_LABEL_WIDTH: "24"
+      ARROWFLIGHT_BENCH_TRANSACTIONAL: "true"
+      FLIGHTSQL_SYNTHETIC_PORT: "9053"
+    command:
+      - *flightsql-synthetic-command
+
   greengage:
     volumes:
       - ${FLIGHTSQL_SECURITY_DIR:?set FLIGHTSQL_SECURITY_DIR}:/run/flightsql-security-source:ro

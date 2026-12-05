@@ -9,8 +9,9 @@
 #ifndef ARROWFLIGHT_INTERNAL_H
 #define ARROWFLIGHT_INTERNAL_H
 
-extern "C"
-{
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #include "postgres.h"
 
@@ -27,92 +28,11 @@ extern "C"
 #include "utils/rel.h"
 #include "utils/resowner.h"
 
-}
-
-#define AF_SCHEME "arrowflight://"
-#define AF_SCHEME_LEN (sizeof(AF_SCHEME) - 1)
-#define AF_MAX_HOST_LEN 255
-#define AF_DEFAULT_BATCH_ROWS 8192
-#define AF_DEFAULT_MAX_BATCH_BYTES (4 * 1024 * 1024)
-#define AF_MAX_TOKEN_BYTES 8192
-#define AF_MAX_ENDPOINT_LOCATION_ALLOWLIST_BYTES 8192
-#define AF_FDW_PROJECT_ALL (-1)
-#define AF_FLIGHT_SQL_WRITE_TRANSACTION_AUTO_COMMIT "auto_commit"
-#define AF_FLIGHT_SQL_WRITE_TRANSACTION_REQUIRED "required"
-#define AF_FLIGHT_SQL_WRITE_ROUTING_ORIGIN "origin"
-#define AF_FLIGHT_SQL_WRITE_ROUTING_PLANNED "planned"
-#define AF_FLIGHT_SQL_DEFAULT_MAX_ENDPOINTS 10000
-#define AF_FLIGHT_SQL_DEFAULT_MAX_PLAN_BYTES (16 * 1024 * 1024)
-#define AF_FLIGHT_SQL_MAX_TRANSACTION_ID_BYTES (64 * 1024)
-#define AF_FLIGHT_SQL_MPP_PROTOCOL_VERSION 1
-#define AF_FLIGHT_SQL_MPP_DEFAULT_LEASE_MS (5 * 60 * 1000)
-#define AF_FLIGHT_SQL_MPP_CREATE_ACTION \
-	"greengage.flight.sql.mpp_ingest.v1.create"
-#define AF_FLIGHT_SQL_MPP_COMPLETE_ACTION \
-	"greengage.flight.sql.mpp_ingest.v1.complete"
-#define AF_FLIGHT_SQL_MPP_ABORT_ACTION \
-	"greengage.flight.sql.mpp_ingest.v1.abort"
-#define AF_FLIGHT_SQL_MPP_OPTION_VERSION "greengage.mpp.version"
-#define AF_FLIGHT_SQL_MPP_OPTION_PLAN_ID "greengage.mpp.plan_id"
-#define AF_FLIGHT_SQL_MPP_OPTION_ROUTE_TOKEN "greengage.mpp.route_token"
-#define AF_FLIGHT_SQL_MPP_OPTION_SEGMENT_INDEX "greengage.mpp.segment_index"
-#define AF_FLIGHT_SQL_MPP_OPTION_SEGMENT_COUNT "greengage.mpp.segment_count"
-#define AF_FLIGHT_SQL_MPP_OPTION_CLIENT_OPERATION_ID \
-	"greengage.mpp.client_operation_id"
-#define AF_FLIGHT_SQL_MPP_OPTION_SCHEMA_FINGERPRINT \
-	"greengage.mpp.schema_fingerprint"
+#include "arrowflight_wire.h"
 
 #define AF_ARROW_TO_PG_EPOCH_DAYS (POSTGRES_EPOCH_JDATE - UNIX_EPOCH_JDATE)
 #define AF_ARROW_TO_PG_EPOCH_USECS \
 	((int64) AF_ARROW_TO_PG_EPOCH_DAYS * USECS_PER_DAY)
-
-typedef struct ArrowFlightConnection
-{
-	char		host[AF_MAX_HOST_LEN + 1];
-	int			port;
-	bool		tls;
-} ArrowFlightConnection;
-
-typedef struct ArrowFlightSecurityOptions
-{
-	char	   *tls_ca_file;
-	char	   *tls_client_cert_file;
-	char	   *tls_client_key_file;
-	char	   *auth_token_file;
-	char	   *endpoint_location_allowlist;
-} ArrowFlightSecurityOptions;
-
-typedef enum ArrowFlightSqlCapabilityState
-{
-	AF_FLIGHT_SQL_CAPABILITY_UNKNOWN = -1,
-	AF_FLIGHT_SQL_CAPABILITY_UNSUPPORTED = 0,
-	AF_FLIGHT_SQL_CAPABILITY_SUPPORTED = 1
-} ArrowFlightSqlCapabilityState;
-
-typedef struct ArrowFlightSqlCapabilities
-{
-	char	   *server_name;
-	char	   *server_version;
-	ArrowFlightSqlCapabilityState bulk_ingestion;
-	ArrowFlightSqlCapabilityState ingest_transactions;
-	int			transaction_support;
-	ArrowFlightSqlCapabilityState sql_transactions;
-	ArrowFlightSqlCapabilityState cancellation;
-	int			default_isolation;
-	bool		default_isolation_known;
-} ArrowFlightSqlCapabilities;
-
-typedef struct ArrowFlightSqlMppRoute
-{
-	char	   *url;
-	char	   *plan_id;
-	char	   *route_token;
-	char	   *client_operation_id;
-	char	   *schema_fingerprint;
-	char	   *worker_id;
-	int			segment_index;
-	int			segment_count;
-} ArrowFlightSqlMppRoute;
 
 typedef void (*ArrowFlightResourceCleanup) (void *resource);
 
@@ -140,7 +60,15 @@ void		af_parse_flight_connection(const char *url,
 									   ArrowFlightConnection *connection);
 bool		af_type_uses_text_exchange(Oid typid);
 bool		af_type_is_enum(Oid typid);
+char       *af_from_utf8(const char *data, int32 len, int32 *out_len);
+char       *af_to_utf8(const char *data, int32 len, int32 *out_len);
+/* Views borrow the source unless *allocation is non-NULL; not necessarily NUL-terminated. */
+const char *af_from_utf8_view(const char *data, int32 len, int32 *out_len,
+								char **allocation);
+const char *af_to_utf8_view(const char *data, int32 len, int32 *out_len,
+							  char **allocation);
 Datum		af_input_text_datum(Form_pg_attribute attr, const char *data, int32 len);
+Datum		af_input_interval_text_exact(const char *data, int32 len);
 Datum		af_input_varchar_datum(Form_pg_attribute attr, const char *data,
 								   int32 len);
 char	   *af_output_text_datum(Oid typid, Datum value);
@@ -148,7 +76,7 @@ Datum		af_uuid_datum_from_bytes(const unsigned char *data, Size len);
 Datum		af_interval_datum_from_parts(int32 months, int32 days,
 										 int64 time_usecs);
 
-const char *af_arrow_build_info(void);
+const char *af_arrow_build_info(void) AF_NOEXCEPT;
 void		af_check_arrow_flight_linkage(void);
 bool		af_flightsql_predicate_is_safe(Expr *expression,
 										   Index scan_relid,
@@ -160,7 +88,8 @@ void		af_flightsql_append_predicates(StringInfo buf,
 void		af_flightsql_stream_close(void *flight_state);
 char	   *af_flightsql_execute_query(
 	const char *url, const char *query, int max_endpoints, int max_plan_bytes,
-	const ArrowFlightSecurityOptions *security_options);
+	const ArrowFlightSecurityOptions *security_options, const void *query_owner);
+void af_flightsql_query_done(const void *query_owner);
 TupleTableSlot *af_flightsql_stream_next_slot(
 	Relation rel, const char *url, const char *serialized_flight_info,
 	void **flight_state, TupleTableSlot *slot, bool project_all,
@@ -232,4 +161,7 @@ void		af_flightsql_writer_append(void *writer_state,
 void		af_flightsql_writer_finish(void *writer_state);
 void		af_flightsql_writer_abort(void *writer_state);
 
-#endif							/* ARROWFLIGHT_INTERNAL_H */
+#ifdef __cplusplus
+}
+#endif
+#endif /* ARROWFLIGHT_INTERNAL_H */

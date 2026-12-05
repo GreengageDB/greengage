@@ -67,6 +67,8 @@ Greengage table distribution, so the planner adds Motion when a later operation 
 The remote SQL selects columns required by the local plan and by pushed predicates.
 Returning filter columns lets the FDW check their Arrow types and timezone metadata
 against the foreign table definition, even when the SELECT list does not use them.
+Every pushed predicate is also evaluated locally during normal scans; remote filtering
+is an optimization and does not replace Greengage expression evaluation.
 `EXPLAIN` shows the generated Flight SQL query without executing it.
 
 Predicate pushdown is intentionally conservative because Flight SQL servers may use different SQL dialects. The FDW
@@ -208,21 +210,91 @@ ingest stream after `ExecuteIngest` starts.
 
 ### Resource Cleanup
 
-Active readers and writers are registered with the Greengage
-`ResourceOwner`. Query cancellation, errors, and transaction abort close Flight streams and release client resources.
-Read cancellation covers `Execute`/`GetFlightInfo`, connection establishment,
-the initial `DoGet` schema, and subsequent batches. The backend polls its
-interrupt flags while a signal-blocked worker performs the RPC. On cancellation,
-it cancels the active gRPC context and waits for the worker before raising the
-PostgreSQL error. The worker does not call PostgreSQL APIs.
+The PostgreSQL side is plain C: FDW callbacks, option parsing, SQL generation,
+Datum conversion, interrupts, and ResourceOwner integration. The Flight C++
+runtime does not include PostgreSQL headers. Its C ABI catches exceptions and
+returns status/errors; PostgreSQL errors are raised only after the runtime has
+returned. `make` checks the C++ objects for forbidden backend error and allocation
+symbols. Read batches cross this boundary through the Arrow C Data Interface,
+with their buffers owned by the registered runtime until the next batch or close.
 
-The extension uses Arrow's transport interface to retain a cancellation handle
-before the first response arrives. Arrow still decodes the IPC schemas,
-dictionaries, and RecordBatches; no Arrow library patch is required. The remote
-service must observe RPC cancellation to stop its own query work.
+Active readers and writers have cleanup state in a context that outlives portals.
+ResourceOwner cleanup never dereferences a slot in query memory. Query errors,
+cancellation, transaction abort, and subtransaction abort close the affected RPCs
+and release their memory reservations. Parent cursors survive a rolled-back
+savepoint. A QE cancels only its own streams, never the entire remote FlightInfo.
+The coordinator retains ownership of each successful Execute result until
+ExecutorEnd or abort, including failures while preparing a later scan. It sends
+best-effort CancelFlightInfo with a shared one-second cleanup budget; servers
+must still expire handles when cancellation is unsupported or cannot complete.
+Local relation and column privileges are checked before dispatch preparation
+performs remote work.
 
-`timeout_ms` bounds discovery/control RPCs, while `read_timeout_ms` covers each
-complete `DoGet`, including local batch consumption. Neither is an idle timeout.
+A signal-blocked worker performs network calls while the backend checks interrupt
+flags. Cancellation reaches the gRPC context for discovery, DoGet (including the
+initial schema), DoPut, capabilities, transactions, savepoints, and MPP actions.
+A blocked reader also observes Greengage's query-finish signal, so distributed
+LIMIT does not wait indefinitely for another batch. Cancellation does not require
+the server to send a response.
+
+Writer queue and completion waits wake when progress is available, with bounded
+waits between PostgreSQL interrupt checks. UTF-8 views are borrowed only until
+the row has been copied into Arrow builders. Outgoing gRPC slices retain both
+their Arrow buffers and allocator; cleanup drains these references before
+releasing the vmem reservation. Incoming IPC buffers are aligned for their data
+types before validation and conversion.
+Channel construction and worker creation both mask backend signals, so gRPC
+helper threads cannot inherit PostgreSQL signal handlers with those signals enabled.
+
+Capability discovery uses a per-backend cache of at most 16 entries, each at most
+64 KiB, with a 30-second lifetime. Its key includes the effective database user,
+encoding, connection options and credential file identities/timestamps. It holds
+metadata, not authenticated clients or credential contents; each ingest still
+opens an authenticated connection. Credential changes invalidate matching entries.
+Failed capability responses never publish partially decoded values to the cache.
+
+Positive `timeout_ms` sets the deadline for control and complete write RPCs.
+With `timeout_ms <= 0`, control RPCs still have a 30-second default deadline; writes
+remain without a deadline but can be cancelled. `read_timeout_ms` covers each
+complete DoGet, including time spent consuming rows locally. Neither is an idle
+timeout.
+
+### Resource Limits
+
+Two superuser settings apply independently in every backend:
+
+| Setting | Default | Effect |
+|---|---:|---|
+| `arrowflight.max_active_resources` | `4` | Maximum simultaneously open streams and control operations. Exceeding it fails before creating another worker/channel. |
+| `arrowflight.max_memory_mb` | `256` | Maximum reserved Flight memory in a backend. Reservations are also charged to Greengage's vmem tracker before runtime allocation. |
+
+A read reserves 16 MiB plus six times its batch/plan budget; a write reserves
+16 MiB plus ten times its batch budget (56 MiB with the default 4 MiB batch).
+The writer's Arrow pool is limited to six times the batch budget: it covers the
+queued and in-flight batches, builder capacity growth, and old/new buffers during
+reallocation, including shrinking at batch completion. These reservations include working
+space for transport and bounded Arrow allocators. Arrow buffers use a dedicated
+pool that rejects allocations exceeding its budget, including temporary peaks
+while growing buffers. Transport receive messages have a finite per-operation
+limit and a 64 MiB absolute ceiling. A gRPC resource quota of four times the
+receive limit plus 8 MiB bounds its transport buffers, including HTTP/2
+lookahead. The HTTP/2 receive window is bounded to twice the receive limit
+(at least 64 KiB), preventing adaptive prefetch from exceeding the quota.
+The quota is covered by the reservation. Decoded batches are validated and
+checked against `max_batch_bytes` before any Datum conversion.
+A single oversized outgoing row also fails instead of bypassing the limit.
+Writer sizing includes physical NULL slots, validity buffers and variable-width
+offsets. Its queue is limited to both one batch budget in bytes and 64 batches,
+including empty-column batches that consume no Arrow buffer bytes.
+`max_batch_bytes=0` applies the default 4 MiB limit.
+
+These are admission and buffer limits, not an exact accounting of process RSS:
+C++ object metadata, allocator overhead, TLS state and thread stacks do not all
+use the Arrow pool. The vmem charge is a reservation, not a measurement of those
+allocations. Greengage 7.x uses the resource group's `memory_limit` to plan query
+memory. It does not cap the FDW's C++ heap. Size per-backend settings together
+with segment count, query concurrency and process/host limits. CPU control continues
+to apply to the entire QE process and its threads.
 
 Read rescans are not supported; a plan that requires rescan fails instead of replaying an already consumed stream.
 Abort callbacks share a five-second budget for remote cleanup, even when `timeout_ms` has no deadline. A shorter
@@ -299,12 +371,12 @@ The `rows` option is only a planner estimate. It does not limit the number of ro
 | `tls_client_key_file`         |           none | PEM client private key for mTLS. Must be paired with the client certificate.                                                                                          |
 | `auth_token_file`             |           none | File containing a Bearer token sent with Flight RPCs.                                                                                                                 |
 | `endpoint_location_allowlist` |           none | Comma-separated exact `grpc+tcp://host:port` or `grpc+tls://host:port` locations allowed in `FlightInfo` and planned write routes. Without it, only the configured server location is allowed. |
-| `timeout_ms`                  |           `-1` | Deadline in milliseconds for discovery/control RPCs and each complete write RPC. Does not limit read `DoGet` streams. `-1` or `0` disables it. |
+| `timeout_ms`                  |           `-1` | Deadline in milliseconds for discovery/control RPCs and each complete write RPC. Does not limit read `DoGet` streams. `-1` or `0` uses a finite default for control RPCs and disables the write deadline. |
 | `read_timeout_ms`             |           `-1` | Deadline for each complete `DoGet` stream, including schema retrieval and time spent consuming rows locally. `-1` or `0` disables it. Independent of `timeout_ms`. |
 | `max_endpoints`               |        `10000` | Maximum endpoints accepted in one `FlightInfo`.                                                                                                                       |
-| `max_plan_bytes`              |     `16777216` | Maximum serialized `FlightInfo` or MPP ingest plan size dispatched to QEs.                                                                                            |
+| `max_plan_bytes`              |     `16777216` | Maximum serialized `FlightInfo` or MPP ingest plan size dispatched to QEs, at most 67108864.                                                                                            |
 | `batch_rows`                  |         `8192` | Maximum rows per outgoing ingest batch.                                                                                                                               |
-| `max_batch_bytes`             |      `4194304` | Approximate outgoing batch byte limit; `0` disables the byte threshold.                                                                                               |
+| `max_batch_bytes`             |      `4194304` | Hard incoming/outgoing batch byte limit, at most 67043328; `0` selects the 4 MiB default.                                                                                               |
 | `ingest_row_count_check`      |        `exact` | `exact` verifies the server-reported row count; `off` skips the check.                                                                                                |
 | `write_transaction_mode`      |  `auto_commit` | `auto_commit` or `required`.                                                                                                                                          |
 | `write_routing_mode`          |       `origin` | `origin` sends every ingest to the configured server; `planned` requires the MPP ingest action extension and direct per-segment routes.                               |
@@ -322,7 +394,7 @@ Connection and security options are server-only. TLS/auth file options require
 | `catalog_name`           |            none | Remote catalog name.                                 |
 | `rows`                   |          `1000` | Planner row-count estimate.                          |
 | `batch_rows`             |  server/default | Per-table ingest batch row limit.                    |
-| `max_batch_bytes`        |  server/default | Per-table ingest batch byte limit.                   |
+| `max_batch_bytes`        |  server/default | Per-table incoming/outgoing batch byte limit.                   |
 | `ingest_row_count_check` |  server/default | Per-table row-count verification mode.               |
 | `write_transaction_mode` |  server/default | Per-table transaction requirement.                   |
 | `write_routing_mode`     | server/`origin` | Per-table write routing mode.                        |
@@ -390,6 +462,10 @@ Store token and private-key files with service-user-only permissions. The same p
 every segment host: the coordinator opens statements and discovers capabilities, while QEs perform `DoGet` and ingest
 calls. File contents are loaded when a client is created, so replacing a file affects new operations but not active
 streams.
+Credential paths must resolve to regular files; symlinks to regular files are
+supported. FIFO/device paths are rejected without waiting for input. Bearer
+tokens must contain printable ASCII after trailing line-ending removal, matching
+gRPC's non-binary metadata format.
 
 DDL stores credential file paths, while credential contents remain in those files and are omitted from FDW-generated
 diagnostics. The serialized
@@ -414,7 +490,7 @@ stream. On reads, the returned Arrow schema is validated before any row is decod
 | `date`                    | Date32/Date64                                      |
 | `time`                    | Time32/Time64                                      |
 | `timestamp`               | Timestamp without timezone                         |
-| `timestamptz`             | Timestamp with empty, `UTC`, or `Etc/UTC` timezone |
+| `timestamptz`             | Timestamp with an explicit timezone (epoch-based instant) |
 | `uuid`                    | FixedSizeBinary(16), or String on read             |
 | `interval`                | MonthDayNanoInterval, or String on read            |
 | `money`                   | Int64 minor units                                  |
@@ -425,9 +501,42 @@ stream. On reads, the returned Arrow schema is validated before any row is decod
 
 Arrays, composites, maps, ranges, `timetz`, `bit`, `varbit`, and geospatial types are rejected deterministically.
 
-Temporal infinities are not encoded by the native Arrow path. `date64` values must be aligned to whole days, time values
-must be in Greengage's valid range, and timestamp conversion must fit both Arrow `int64` microseconds and the finite
-Greengage timestamp range.
+Arrow strings are validated UTF-8 and are converted to/from the database encoding;
+NUL bytes are rejected for every textual type. Invalid UTF-8, invalid offsets,
+invalid enum values, nonzero CIDR host bits and missing timestamp timezone
+metadata produce errors. Metadata-only Flight messages do not end a stream.
+
+Read conversion preserves values exactly or fails: numeric, time, timestamp and
+interval typmods may not discard precision; varchar and char may not truncate
+an overlength input, including trailing spaces. When an interval arrives as an
+Arrow string, fractional time fields are added before the microsecond precision
+check. For example, `0.0000001 seconds` raises an error, `1.000001000 seconds`
+retains its trailing microsecond, and `PT0.000000025M-0.0000005S` yields one
+microsecond. Calendar months, days and elapsed time retain their separate
+PostgreSQL interval components. Fractions of years must add up to whole calendar
+months. A fractional month uses the PostgreSQL convention of 30 days. The
+declared field range and precision, such as `interval day to second(3)`, must
+also preserve all three components.
+
+ISO interval fields accept decimal numbers, including decimal exponents.
+Hexadecimal floating-point literals are rejected. The exact decoder supports
+up to 16,383 fractional decimal places per number after removing trailing
+zeros. Individual fields retain the input parser's signed 32-bit range. The
+final months and days must each fit a signed 32-bit integer and elapsed
+microseconds must fit a signed 64-bit integer.
+
+Numeric writes rescale the actual input coefficient to the Arrow scale and reject fractional loss or
+precision overflow, including composite-returning functions that bypass normal
+SQL assignment coercion.
+
+Decimal128 scale must be between -38 and 38.
+
+Temporal infinities are not encoded by the native Arrow path. `date64` values
+must be aligned to whole days; Arrow time values must be in `[00:00:00, 24:00:00)`.
+Timestamp conversion must fit both Arrow `int64` microseconds and the finite
+Greengage timestamp range. Nanoseconds that cannot be represented exactly in
+microseconds fail. A timestamp without timezone metadata is never implicitly
+interpreted as UTC for a `timestamptz` column.
 
 ## Build
 
@@ -500,6 +609,18 @@ transaction, prepared INSERTs, nested savepoints, and PL/pgSQL exception recover
 check the cleanup deadline; failed savepoint recovery must prevent commit. The route validation tests also reject
 malformed and unapproved worker locations before any ingest stream opens.
 
+The integration tests cover malformed offsets, invalid UTF-8, NUL bytes, exact
+typmods, CIDR host bits, metadata-only messages, local predicate rechecks, and
+distributed LIMIT with a stalled peer. LATIN1 tests verify conversion independently
+of client encoding. Writer tests include composite numeric values and cancellation
+before a server reads input and after it consumes input. Resource tests check
+admission failures, vmem reservations on every QE, recovery after errors, and a
+parent cursor surviving subtransaction rollback.
+
+Writer ownership tests round-trip toasted text, Unicode, binary NUL, dropped
+attributes, and alternating NULL values. Standalone tests also check scalar
+capacity growth and overlapping wide batches under the production pool budget.
+
 The same suite creates a temporary CA and verifies mTLS plus Bearer authentication for read, write, transaction, and
 redirected endpoint calls. Negative cases cover plaintext, missing client certificate, untrusted CA, missing or wrong
 token, and a location missing from the endpoint allowlist:
@@ -519,6 +640,32 @@ bash gpcontrib/arrowflight/tools/run_flightsql_clickhouse_compose.sh
 Both compose runners build the ARM64 Greengage test image from the current source tree. Set `FLIGHTSQL_KEEP_COMPOSE=1`
 to retain the environment after a run.
 
+The standalone transport and writer tests also support ASan and UBSan through
+their `CXX` compiler override. When linking Ubuntu's unsanitized gRPC 1.30
+packages, `GRPC_ASAN_SUPPRESSED` is required: those headers otherwise enlarge
+`gpr_mu` under ASan and change the `ClientContext` ABI relative to the installed
+library. This flag preserves that ABI; sanitizer instrumentation of the FDW
+code remains enabled. Omit it when gRPC itself was built with ASan.
+
+```bash
+sanitizer_cxx="$(mktemp)"
+cat > "${sanitizer_cxx}" <<'EOF'
+#!/bin/sh
+exec c++ -fsanitize=address,undefined -fno-omit-frame-pointer \
+  -DGRPC_ASAN_SUPPRESSED "$@"
+EOF
+chmod +x "${sanitizer_cxx}"
+ARROW_DEFAULT_MEMORY_POOL=system CXX="${sanitizer_cxx}" \
+  bash gpcontrib/arrowflight/tools/run_flightsql_read_client_test.sh
+ARROW_DEFAULT_MEMORY_POOL=system CXX="${sanitizer_cxx}" \
+  bash gpcontrib/arrowflight/tools/run_flightsql_writer_test.sh
+rm -f "${sanitizer_cxx}"
+```
+
+Use `ARROW_DEFAULT_MEMORY_POOL=system` for sanitizer runs so that allocations are
+visible to ASan; ordinary runs use Arrow's configured default allocator, with
+the same FDW allocation and reallocation-peak limits.
+
 ## Benchmark
 
 The benchmark compares `flightsql_fdw` with `gpfdist` CSV on the same schema, row count, and checksum. It measures wall
@@ -534,7 +681,7 @@ ARROWFLIGHT_PERF_SAMPLE_INTERVAL=0.2 \
 bash gpcontrib/arrowflight/tools/run_flightsql_benchmark.sh
 ```
 
-Latest ARM64 environment:
+Reference ARM64 benchmark environment:
 
 - Apple M4 Max, OrbStack ARM64 VM, 16 vCPUs and 16 GiB RAM;
 - Greengage with 3 primary segments and `optimizer=off`;
@@ -542,7 +689,7 @@ Latest ARM64 environment:
 - 6,000,000 rows, 2,000,000 per Greengage segment;
 - `batch_rows=8192`, one warmup, three measured runs.
 
-Median results:
+The median results below predate the FDW resource limits and cancellation fixes.
 
 | Workload | Method                                      |     Rows/s | Wall p50 s | Wall p95 s | Total CPU s | CPU s/GiB | GG net B/row |
 |----------|---------------------------------------------|-----------:|-----------:|-----------:|------------:|----------:|-------------:|
@@ -581,13 +728,13 @@ The measured peak therefore includes that server-side materialization.
   transactions are not supported.
 - Flight RPC failures are not retried automatically. Rerunning an
   `auto_commit` write can duplicate rows unless the remote ingest is idempotent.
-- `timeout_ms` and `read_timeout_ms` default to no deadline. Set finite deadlines
-  appropriate for the workload. `read_timeout_ms` covers an entire `DoGet`, not
-  idle time between batches; slow local consumers count against it.
+- Read and write streams have no deadline by default, but remain cancellable;
+  control RPCs default to 30 seconds. Configure stream deadlines for the workload.
+  `read_timeout_ms` covers an entire DoGet, including slow local consumption.
 - Cancelling a read cancels its active RPC; stopping the remote computation
   still depends on the service's cancellation handling.
-- `max_batch_bytes` is an approximate writer flush threshold. The completed batch queue is bounded and rejects a single
-  retained batch larger than its queue budget, but Arrow builders and gRPC buffers remain outside that bound.
+- Memory reservations and bounded Arrow/transport buffers do not constitute an exact
+  process RSS limit; see Resource Limits above.
 - IPv6 Flight SQL connection URLs are not supported.
 - `json` and `jsonb` use UTF-8 text exchange. Arrays and other nested types are rejected.
 - Source scans use a `Strewn` locus; plans requiring hash distribution include Motion.

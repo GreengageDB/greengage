@@ -5,12 +5,16 @@ OBJS = \
 	src/arrowflight.o \
 	src/flightsql_deparse.o \
 	src/flightsql_reader.o \
+	src/flightsql_reader_pg.o \
 	src/flightsql_read_client.o \
 	src/flightsql_fdw.o \
 	src/flightsql_mpp.o \
+	src/flightsql_mpp_pg.o \
 	src/arrowflight_common.o \
+	src/arrowflight_interval.o \
 	src/arrowflight_resource.o \
-	src/flightsql_writer.o
+	src/flightsql_writer.o \
+	src/flightsql_writer_pg.o
 
 EXTENSION = arrowflight
 DATA = arrowflight--1.0.sql
@@ -48,6 +52,13 @@ src/generated/flightsql_mpp.pb.o: $(MPP_PROTO_CC) $(MPP_PROTO_H)
 
 EXTRA_CLEAN += $(MPP_PROTO_CC) $(MPP_PROTO_H) $(MPP_PROTO_STAMP)
 endif
+
+# PostgreSQL ERROR is longjmp-based.  Runtime objects must never call into the
+# backend: only the C wrappers may allocate PostgreSQL memory or raise errors.
+.PHONY: check-cxx-boundary
+all: check-cxx-boundary
+check-cxx-boundary: src/flightsql_reader.o src/flightsql_read_client.o src/flightsql_mpp.o src/flightsql_writer.o
+	$(SHELL) $(srcdir)/tools/check_cxx_boundary.sh $^
 
 # Avoid building LLVM Bitcode for this C++ extension module.
 with_llvm = no
