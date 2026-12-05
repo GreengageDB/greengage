@@ -483,6 +483,7 @@ extern void appendonly_rescan(TableScanDesc scan, ScanKey key,
 								bool set_params, bool allow_strat,
 								bool allow_sync, bool allow_pagemode);
 extern void appendonly_endscan(TableScanDesc scan);
+extern bool appendonly_scan_next_block(AppendOnlyScanDesc scan);
 extern bool appendonly_getnextslot(TableScanDesc scan,
 								   ScanDirection direction,
 								   TupleTableSlot *slot);
