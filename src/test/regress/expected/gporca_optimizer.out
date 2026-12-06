@@ -13441,26 +13441,25 @@ from asset_records left join coverage
         and asset_records.active
 where  upper(coalesce(vendor, 'none')::text) <> 'some_vendor' and vendor_sla is not null
 group by asset_records.uid, asset_records.hostname, asset_records.asset_type, asset_records.os, asset_records.create_ts;
-                                                                                                      QUERY PLAN                                                                                                       
------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- Result
-   ->  Gather Motion 3:1  (slice1; segments: 3)
-         ->  GroupAggregate
-               Group Key: asset_records.uid, asset_records.hostname, asset_records.asset_type, asset_records.os, asset_records.create_ts
-               ->  Sort
-                     Sort Key: asset_records.uid, asset_records.hostname, asset_records.asset_type, asset_records.os, asset_records.create_ts
-                     ->  Hash Join
-                           Hash Cond: ((upper((asset_records.hostname)::text) = upper((coverage.hostname)::text)) AND (asset_records.create_ts = coverage.date))
-                           ->  Dynamic Seq Scan on asset_records
-                                 Number of partitions to scan: 5 (out of 5)
-                                 Filter: ((upper((COALESCE(vendor, 'none'::character varying))::text) <> 'some_vendor'::text) AND (((asset_type)::text = 'xx'::text) OR ((asset_type)::text = 'yy'::text)) AND active)
-                           ->  Hash
-                                 ->  Partition Selector (selector id: $0)
-                                       ->  Broadcast Motion 3:3  (slice2; segments: 3)
-                                             ->  Seq Scan on coverage
-                                                   Filter: (NOT (vendor_sla IS NULL))
+                                                                                                   QUERY PLAN                                                                                                    
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Gather Motion 3:1  (slice1; segments: 3)
+   ->  GroupAggregate
+         Group Key: asset_records.uid, asset_records.hostname, asset_records.asset_type, asset_records.os, asset_records.create_ts
+         ->  Sort
+               Sort Key: asset_records.uid, asset_records.hostname, asset_records.asset_type, asset_records.os, asset_records.create_ts
+               ->  Hash Join
+                     Hash Cond: ((upper((asset_records.hostname)::text) = upper((coverage.hostname)::text)) AND (asset_records.create_ts = coverage.date))
+                     ->  Dynamic Seq Scan on asset_records
+                           Number of partitions to scan: 5 (out of 5)
+                           Filter: ((upper((COALESCE(vendor, 'none'::character varying))::text) <> 'some_vendor'::text) AND (((asset_type)::text = 'xx'::text) OR ((asset_type)::text = 'yy'::text)) AND active)
+                     ->  Hash
+                           ->  Partition Selector (selector id: $0)
+                                 ->  Broadcast Motion 3:3  (slice2; segments: 3)
+                                       ->  Seq Scan on coverage
+                                             Filter: (NOT (vendor_sla IS NULL))
  Optimizer: Pivotal Optimizer (GPORCA)
-(17 rows)
+(16 rows)
 
 -- IndexApply-PartResolverExpand.mdp
 -- from comment
