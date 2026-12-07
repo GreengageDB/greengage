@@ -20,6 +20,7 @@
 #include "libpq/libpq-be.h"
 #include "libpq/ip.h"
 #include "utils/builtins.h"
+#include "utils/memtripwire.h"
 #include "utils/memutils.h"
 
 #include "cdb/ml_ipc.h"
@@ -196,6 +197,31 @@ RecvTupleChunk(MotionConn *conn, ChunkTransportState *transportStates)
 		tcItem->p_next = NULL;
 		tcItem->chunk_length = tcSize;
 		tcItem->inplace = (char *) (conn->msgPos + bytesProcessed);
+
+#ifdef MEMORY_CONTEXT_CHECKING
+		/*
+		 * ADBDEV-11099 tripwire: the allocator must never hand out an
+		 * address that is still pending in the list being built.  If it
+		 * did, the chunk was on a freelist twice (freelist cycle -- the
+		 * state preserved in the ADBDEV-11033 crash-A coredump, where the
+		 * second tcItem write landed on the memory context header) and
+		 * every later free of either copy cascades through unrelated live
+		 * objects.
+		 */
+		{
+			TupleChunkListItem existing;
+
+			for (existing = firstTcItem; existing != NULL; existing = existing->p_next)
+			{
+				if (existing == tcItem)
+					ereport(PANIC,
+							(errmsg("allocator returned pending tcItem %p twice",
+									(void *) tcItem),
+							 errdetail("%s", memtripwire_attribution(tcItem)),
+							 errprintstack(true)));
+			}
+		}
+#endif
 
 		bytesProcessed += TYPEALIGN(TUPLE_CHUNK_ALIGN, tcSize);
 
