@@ -21431,6 +21431,15 @@ ATExecAttachPartition(List **wqueue, Relation rel, PartitionCmd *cmd)
 				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
 				 errmsg("cannot attach temporary relation of another session as partition")));
 
+	/* A parent in the in-memory catalog cannot have a partition on disk */
+	if (tempcat_relation_is_virtual(RelationGetRelid(rel)) &&
+		!tempcat_relation_is_virtual(RelationGetRelid(attachrel)))
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("cannot attach a temporary relation kept on disk as partition of temporary relation \"%s\"",
+						RelationGetRelationName(rel)),
+				 errdetail("The partitioned table exists only in the creating session.")));
+
 	/* Check if there are any columns in attachrel that aren't in the parent */
 	tupleDesc = RelationGetDescr(attachrel);
 	natts = tupleDesc->natts;

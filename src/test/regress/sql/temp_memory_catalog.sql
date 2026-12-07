@@ -741,3 +741,17 @@ SELECT tableoid::regclass AS relation, a, b, c FROM mix_parted ORDER BY a;
 INSERT INTO mix_part VALUES (-1, 'minus');
 DROP TABLE mix_parted;
 RESET gp_enable_temp_memory_catalog;
+
+-- A temporary table kept on disk cannot become a child of an in-memory temporary one.
+SET gp_enable_temp_memory_catalog = off;
+CREATE TEMP TABLE rev_part (a int NOT NULL, b text) DISTRIBUTED BY (a);
+SET gp_enable_temp_memory_catalog = on;
+CREATE TEMP TABLE rev_parent (a int NOT NULL, b text) DISTRIBUTED BY (a);
+CREATE TEMP TABLE rev_parted (a int NOT NULL, b text) DISTRIBUTED BY (a) PARTITION BY RANGE (a);
+ALTER TABLE rev_parted ATTACH PARTITION rev_part FOR VALUES FROM (0) TO (100);
+ALTER TABLE rev_part INHERIT rev_parent;
+SELECT relispartition FROM pg_class WHERE relname = 'rev_part';
+DROP TABLE rev_parted;
+DROP TABLE rev_parent;
+DROP TABLE rev_part;
+RESET gp_enable_temp_memory_catalog;
