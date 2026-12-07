@@ -1066,6 +1066,22 @@ aocs_getsegment(AOCSScanDesc scan, int64 targrow)
 		{
 			/* new segment, make sure segrowsprocessed was reset */
 			Assert(scan->segrowsprocessed == 0);
+
+			/*
+			 * The files of the new segment were opened without reading a
+			 * block, so each datum stream still describes the last block it
+			 * read from the previous segment file. Forget that block: a
+			 * column has no current block until it reads a block header
+			 * from the new segment file, see aocs_gettuple().
+			 */
+			for (AttrNumber i = 0; i < scan->columnScanInfo.num_proj_atts; i++)
+			{
+				AttrNumber attno = scan->columnScanInfo.proj_atts[i];
+				DatumStreamRead *ds = scan->columnScanInfo.ds[attno];
+
+				ds->blockRowCount = 0;
+				ds->blockRowsProcessed = 0;
+			}
 		}
 		else
 		{
@@ -1211,7 +1227,7 @@ aocs_gettuple(AOCSScanDesc scan, int64 targrow, TupleTableSlot *slot)
 			}
 		}
 
-		if (scan->segrowsprocessed == 0)
+		if (ds->blockRowCount <= 0)
 			; /* haven't read block */
 		else
 		{
