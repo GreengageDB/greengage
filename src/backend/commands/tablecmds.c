@@ -342,6 +342,7 @@ static void ATSimpleRecursion(List **wqueue, Relation rel,
 static void ATCheckPartitionsNotInUse(Relation rel, LOCKMODE lockmode);
 static void ATTypedTableRecursion(List **wqueue, Relation rel, AlterTableCmd *cmd,
 								  LOCKMODE lockmode);
+static bool tempcat_scope_for_rel(Relation rel);
 static void tempcat_check_no_temp_dependents(Oid classid, Oid objid,
 											 const char *objdesc);
 static List *find_typed_table_dependencies(Oid typeOid, const char *typeName,
@@ -5048,8 +5049,7 @@ ATController(AlterTableStmt *parsetree,
 
 	cdb_sync_oid_to_segments();
 
-	BEGIN_TEMP_TABLE_SCOPE(rel->rd_rel->relpersistence == RELPERSISTENCE_TEMP &&
-						  tempcat_relation_is_virtual(RelationGetRelid(rel)));
+	BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(rel));
 
 	/* Phase 1: preliminary examination of commands, create work queue */
 	/*
@@ -5732,6 +5732,12 @@ ATRewriteCatalogs(List **wqueue, LOCKMODE lockmode)
 			 */
 			rel = relation_open(tab->relid, NoLock);
 
+			/*
+			 * A child reached by the recursion need not be on the same side of
+			 * the in-memory temporary catalog as the table being altered.
+			 */
+			BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(rel));
+
 			foreach(lcmd, subcmds)
 				ATExecCmd(wqueue, tab, rel,
 						  castNode(AlterTableCmd, lfirst(lcmd)),
@@ -5744,6 +5750,8 @@ ATRewriteCatalogs(List **wqueue, LOCKMODE lockmode)
 			 */
 			if (pass == AT_PASS_ALTER_TYPE)
 				ATPostAlterTypeCleanup(wqueue, tab, lockmode);
+
+			END_TEMP_TABLE_SCOPE();
 
 			relation_close(rel, NoLock);
 		}
@@ -6186,10 +6194,18 @@ ATRewriteTables(AlterTableStmt *parsetree, List **wqueue, LOCKMODE lockmode)
 	foreach(ltab, *wqueue)
 	{
 		AlteredTableInfo *tab = (AlteredTableInfo *) lfirst(ltab);
+		bool		save_temp_table_scope = temp_table_scope;
 
 		/* Relations without storage may be ignored here */
 		if (!RELKIND_HAS_STORAGE(tab->relkind))
 			continue;
+
+		/*
+		 * By hand rather than with BEGIN_TEMP_TABLE_SCOPE: a 'continue' below
+		 * would skip the restore.
+		 */
+		if (enable_temp_memory_catalog)
+			temp_table_scope = tempcat_relation_is_virtual(tab->relid);
 
 		/*
 		 * AT REPACK may only be combined with AT ALTER RELOPTS when
@@ -6497,6 +6513,8 @@ ATRewriteTables(AlterTableStmt *parsetree, List **wqueue, LOCKMODE lockmode)
 			if (tab->newTableSpace)
 				ATExecSetTableSpace(tab->relid, tab->newTableSpace, lockmode);
 		}
+
+		temp_table_scope = save_temp_table_scope;
 	}
 
 	/*
@@ -7140,6 +7158,13 @@ ATWrongRelkindError(Relation rel, int allowed_targets)
 	ereport(ERROR,
 			(errcode(ERRCODE_WRONG_OBJECT_TYPE),
 			 errmsg(msg, RelationGetRelationName(rel))));
+}
+
+static bool
+tempcat_scope_for_rel(Relation rel)
+{
+	return rel->rd_rel->relpersistence == RELPERSISTENCE_TEMP &&
+		tempcat_relation_is_virtual(RelationGetRelid(rel));
 }
 
 /*
@@ -8253,9 +8278,11 @@ ATExecAddColumn(List **wqueue, AlteredTableInfo *tab, Relation rel,
 		childtab = ATGetQueueEntry(wqueue, childrel);
 
 		/* Recurse to child; return value is ignored */
+		BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 		ATExecAddColumn(wqueue, childtab, childrel,
 						colDef, recurse, true,
 						if_not_exists, lockmode);
+		END_TEMP_TABLE_SCOPE();
 
 		table_close(childrel, NoLock);
 	}
@@ -9875,9 +9902,11 @@ ATExecDropColumn(List **wqueue, Relation rel, const char *colName,
 				if (childatt->attinhcount == 1 && !childatt->attislocal)
 				{
 					/* Time to delete this child column, too */
+					BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 					ATExecDropColumn(wqueue, childrel, colName,
 									 behavior, true, true,
 									 false, lockmode, addrs);
+					END_TEMP_TABLE_SCOPE();
 				}
 				else
 				{
@@ -10343,8 +10372,10 @@ ATAddCheckConstraint(List **wqueue, AlteredTableInfo *tab, Relation rel,
 		childtab = ATGetQueueEntry(wqueue, childrel);
 
 		/* Recurse to child */
+		BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 		ATAddCheckConstraint(wqueue, childtab, childrel,
 							 constr, recurse, true, is_readd, lockmode);
+		END_TEMP_TABLE_SCOPE();
 
 		table_close(childrel, NoLock);
 	}
@@ -12183,8 +12214,13 @@ ATExecValidateConstraint(List **wqueue, Relation rel, char *constrName,
 			 * shouldn't try to look for it in the children.
 			 */
 			if (!recursing && !con->connoinherit)
+			{
+				tempcat_check_no_temp_dependents(RelationRelationId,
+												 RelationGetRelid(rel),
+												 RelationGetRelationName(rel));
 				children = find_all_inheritors(RelationGetRelid(rel),
 											   lockmode, NULL);
+			}
 
 			/*
 			 * For CHECK constraints, we must ensure that we only mark the
@@ -12215,8 +12251,10 @@ ATExecValidateConstraint(List **wqueue, Relation rel, char *constrName,
 				/* find_all_inheritors already got lock */
 				childrel = table_open(childoid, NoLock);
 
+				BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 				ATExecValidateConstraint(wqueue, childrel, constrName, false,
 										 true, lockmode);
+				END_TEMP_TABLE_SCOPE();
 				table_close(childrel, NoLock);
 			}
 
@@ -13140,9 +13178,11 @@ ATExecDropConstraint(Relation rel, const char *constrName,
 			if (con->coninhcount == 1 && !con->conislocal)
 			{
 				/* Time to delete this child constraint, too */
+				BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 				ATExecDropConstraint(childrel, constrName, behavior,
 									 true, true,
 									 false, lockmode);
+				END_TEMP_TABLE_SCOPE();
 			}
 			else
 			{
@@ -21455,7 +21495,9 @@ ATExecAttachPartition(List **wqueue, Relation rel, PartitionCmd *cmd)
 							  cmd->bound);
 
 	/* OK to create inheritance.  Rest of the checks performed there */
+	BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(attachrel));
 	CreateInheritance(attachrel, rel);
+	END_TEMP_TABLE_SCOPE();
 
 	/* Update the pg_class entry. */
 	StorePartitionBound(attachrel, rel, cmd->bound);
