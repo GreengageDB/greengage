@@ -158,6 +158,12 @@ format 'csv' ( header quote as 'ggg');
 select count(*) from bad_whois;
 drop external table bad_whois;
 --
+-- HEADER MATCH is not supported for external tables
+--
+create external table bad_header_match (a int)
+location ('gpfdist://@hostname@:7070/exttab1/whois.csv')
+format 'CSV' (header = 'match');
+--
 -- try a bad location
 --
 create external table badt1 (x text)

@@ -492,4 +492,21 @@ copy header_copytest from stdin with (header match, format csv);
 a,b,c
 1,2,foo
 \.
+
+-- GG: check that all segments have the data
+TRUNCATE header_copytest;
+
+COPY header_copytest FROM STDIN
+WITH (HEADER MATCH, FORMAT csv);
+a,b,c
+1,10,foo
+2,20,bar
+3,30,baz
+4,40,foo
+5,50,bar
+6,60,baz
+\.
+
+SELECT gp_segment_id, * FROM header_copytest ORDER BY a;
+
 drop table header_copytest;
