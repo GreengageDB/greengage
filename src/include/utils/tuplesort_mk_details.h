@@ -375,6 +375,20 @@ typedef struct MKHeap
 
     /* the readers themselves -- see nreader field */
     MKHeapReader *readers;
+
+#ifdef MEMORY_CONTEXT_CHECKING
+    /*
+     * ADBDEV-11099 tripwire: open-addressing set of the tuple pointers
+     * currently referenced by live heap entries.  Two entries referencing
+     * one tuple means the allocator handed out the same chunk twice (the
+     * aliased chunk whose second registration was preserved in the
+     * ADBDEV-11033 crash-C coredump).  Maintained by tuplesort_mkheap.c;
+     * NULL when the detector is not armed (out of memory at creation).
+     */
+    void   **tw_set;
+    int      tw_cap;
+    int      tw_used;
+#endif
 } MKHeap;
 
 

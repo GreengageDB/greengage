@@ -19,6 +19,7 @@
 #include "utils/tuplesort_mk_details.h"
 #include "utils/datum.h"
 #include "utils/builtins.h"
+#include "utils/memtripwire.h"
 #include "miscadmin.h"
 
 #include "cdb/cdbvars.h"
@@ -105,6 +106,166 @@ PARENT(int n)
 	Assert(n > 0);
 	return (n - 1) >> 1;
 }
+
+#ifdef MEMORY_CONTEXT_CHECKING
+
+/* ----------
+ * ADBDEV-11099 tripwire: duplicate tuple-pointer detector.
+ *
+ * Every insert funnels through mkheap_putAndGet_impl, and every pop removes
+ * the heap top in the same function, so both hooks live there.  The set
+ * holds the tuple pointers of all live entries; inserting a pointer that is
+ * already live means palloc handed the same chunk to two tuples -- the
+ * aliased chunk whose double registration was preserved in the ADBDEV-11033
+ * crash-C coredump.  The heap is the victim here, one full stage before the
+ * adjacent double pfree that crashes.
+ *
+ * Entries carrying the Empty bit (tombstones) are skipped on both sides:
+ * their ptr field holds a stale pointer from the entry's previous life and
+ * must not disturb the set.  Reader-mode heaps are covered as well.
+ * ----------
+ */
+#define MKHEAP_TW_MIN_CAP	1024
+#define MKHEAP_TW_MAX_CAP	(1 << 25)	/* 256MB of slots, debug builds only */
+
+static inline uint64
+mkheap_tw_hash(void *ptr)
+{
+	uint64		h = (uint64) (uintptr_t) ptr;
+
+	h ^= h >> 12;
+	h *= UINT64CONST(0x9E3779B97F4A7C15);
+	h ^= h >> 29;
+	return h;
+}
+
+/* Arm the detector for a new heap; expected is a rough live-entry count. */
+static void
+mkheap_tw_init(MKHeap *mkheap, int expected)
+{
+	int			cap = MKHEAP_TW_MIN_CAP;
+
+	while (cap < 2 * expected && cap < MKHEAP_TW_MAX_CAP)
+		cap <<= 1;
+
+	mkheap->tw_set = (void **) palloc0(sizeof(void *) * cap);
+	mkheap->tw_cap = cap;
+	mkheap->tw_used = 0;
+}
+
+static void
+mkheap_tw_rehash(MKHeap *mkheap)
+{
+	int			newcap = mkheap->tw_cap * 2;
+	void	  **newset;
+	int			i;
+
+	if (newcap > MKHEAP_TW_MAX_CAP)
+		return;		/* keep the old table; chains grow but stay correct */
+
+	newset = (void **) palloc0(sizeof(void *) * newcap);
+	for (i = 0; i < mkheap->tw_cap; i++)
+	{
+		void	   *ptr = mkheap->tw_set[i];
+		int			j;
+
+		if (ptr == NULL)
+			continue;
+		j = (int) (mkheap_tw_hash(ptr) & (newcap - 1));
+		while (newset[j] != NULL)
+			j = (j + 1) & (newcap - 1);
+		newset[j] = ptr;
+	}
+
+	pfree(mkheap->tw_set);
+	mkheap->tw_set = newset;
+	mkheap->tw_cap = newcap;
+}
+
+/*
+ * Remove the entry at 'hole' and repair the probe chain (Knuth Alg. R):
+ * every following entry whose home position lies outside (hole, j] moves
+ * into the hole.
+ */
+static void
+mkheap_tw_remove_at(MKHeap *mkheap, int hole)
+{
+	int			j;
+
+	for (j = (hole + 1) & (mkheap->tw_cap - 1);
+		 mkheap->tw_set[j] != NULL;
+		 j = (j + 1) & (mkheap->tw_cap - 1))
+	{
+		int			k = (int) (mkheap_tw_hash(mkheap->tw_set[j]) & (mkheap->tw_cap - 1));
+
+		/* k in (hole, j] means the entry must stay where it is */
+		if (((j - k) & (mkheap->tw_cap - 1)) >= ((j - hole) & (mkheap->tw_cap - 1)))
+		{
+			mkheap->tw_set[hole] = mkheap->tw_set[j];
+			hole = j;
+		}
+	}
+
+	mkheap->tw_set[hole] = NULL;
+}
+
+static void
+mkheap_tw_remove(MKHeap *mkheap, void *ptr)
+{
+	int			i;
+
+	if (mkheap->tw_set == NULL)
+		return;
+
+	for (i = (int) (mkheap_tw_hash(ptr) & (mkheap->tw_cap - 1));
+		 mkheap->tw_set[i] != NULL;
+		 i = (i + 1) & (mkheap->tw_cap - 1))
+	{
+		if (mkheap->tw_set[i] == ptr)
+		{
+			mkheap_tw_remove_at(mkheap, i);
+			mkheap->tw_used--;
+			return;
+		}
+	}
+
+	/*
+	 * Not present.  Only possible for a stale pointer left in a slot by a
+	 * path outside putAndGet_impl; nothing to do.
+	 */
+}
+
+static void
+mkheap_tw_insert(MKHeap *mkheap, void *ptr)
+{
+	int			i;
+
+	if (mkheap->tw_set == NULL)
+		return;
+
+	if (mkheap->tw_used + 1 >= mkheap->tw_cap / 2)
+		mkheap_tw_rehash(mkheap);
+
+	for (i = (int) (mkheap_tw_hash(ptr) & (mkheap->tw_cap - 1));
+		 mkheap->tw_set[i] != NULL;
+		 i = (i + 1) & (mkheap->tw_cap - 1))
+	{
+		if (mkheap->tw_set[i] == ptr)
+		{
+			ereport(PANIC,
+					(errmsg("tuple %p registered twice in an MKHeap: the allocator handed the same chunk to two owners",
+							ptr),
+					 errdetail("%s", memtripwire_attribution(ptr)),
+					 errprintstack(true)));
+		}
+	}
+
+	mkheap->tw_set[i] = ptr;
+	mkheap->tw_used++;
+}
+
+#endif   /* MEMORY_CONTEXT_CHECKING */
+
 
 /*
  * Heap compare.
@@ -231,6 +392,17 @@ mkheap_from_array(MKEntry *entries, int alloc_sz, int cnt, MKContext *mkctxt)
 	heap->count = cnt;
 	heap->maxentry = cnt;
 
+#ifdef MEMORY_CONTEXT_CHECKING
+	{
+		int			i;
+
+		mkheap_tw_init(heap, cnt);
+		for (i = 0; i < cnt; ++i)
+			if (!mke_is_empty(entries + i) && entries[i].ptr != NULL)
+				mkheap_tw_insert(heap, entries[i].ptr);
+	}
+#endif
+
 #ifdef USE_ASSERT_CHECKING
 	{
 		int			i;
@@ -293,6 +465,17 @@ mkheap_from_reader(MKHeapReader *readers, int nreader, MKContext *ctxt)
 	heap->count = j;
 	heap->maxentry = j;
 
+#ifdef MEMORY_CONTEXT_CHECKING
+	{
+		int			i;
+
+		mkheap_tw_init(heap, j);
+		for (i = 0; i < j; ++i)
+			if (!mke_is_empty(heap->p + i) && heap->p[i].ptr != NULL)
+				mkheap_tw_insert(heap, heap->p[i].ptr);
+	}
+#endif
+
 	/* at least one reader had a value so convert the values to the heap */
 	if (j > 0)
 	{
@@ -316,6 +499,11 @@ mkheap_destroy(MKHeap *mkheap)
 
 	if (mkheap->lvtops)
 		pfree(mkheap->lvtops);
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	if (mkheap->tw_set)
+		pfree(mkheap->tw_set);
+#endif
 
 	pfree(mkheap);
 }
@@ -746,11 +934,25 @@ mkheap_putAndGet_impl(MKHeap *mkheap, MKEntry *e)
 	 *
 	 * So we will: return top as *e do heap shuffling to restore heap ordering
 	 */
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: the heap top is popped out of the live set
+	 * here (it is returned to the caller, which writes it out and frees
+	 * it), and tmp is inserted below.
+	 */
+	if (!mke_is_empty(mkheap->p))
+		mkheap_tw_remove(mkheap, mkheap->p->ptr);
+#endif
 	tmp = *e;
 	*e = mkheap->p[0];
 
 	/* Sift down a hole to bottom of (current or next) run, depends on tmp.run */
 	mkheap_siftdown(mkheap, 0, &tmp);
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	if (!mke_is_empty(&tmp) && tmp.ptr != NULL)
+		mkheap_tw_insert(mkheap, tmp.ptr);
+#endif
 
 	if (mkheap_need_heapify(mkheap))
 		mkheap_heapify(mkheap, false);
