@@ -2908,6 +2908,11 @@ CTranslatorDXLToExpr::PexprScalarFunc(const CDXLNode *pdxlnFunc)
 		{
 			CMDArrayCoerceCastGPDB *parrayCoerceCast =
 				(CMDArrayCoerceCastGPDB *) pmdcast;
+			// The cast function MDId is owned by the MD cache's cast object,
+			// and CScalarArrayCoerceExpr releases it in its destructor, so
+			// take a reference like the other CScalarArrayCoerceExpr
+			// construction sites do.
+			parrayCoerceCast->GetCastFuncMdId()->AddRef();
 			pop = GPOS_NEW(m_mp) CScalarArrayCoerceExpr(
 				m_mp, parrayCoerceCast->GetCastFuncMdId(), mdid_return_type,
 				parrayCoerceCast->TypeModifier(),
