@@ -664,3 +664,80 @@ SELECT t AS rule_firing_order FROM
    UNION ALL SELECT 'z', ctid FROM rule_z_log) x ORDER BY ctid;
 DROP TABLE rule_src, rule_a_log, rule_z_log;
 RESET gp_enable_temp_memory_catalog;
+
+-- A temporary child in memory can be altered through its permanent parent.
+SET gp_enable_temp_memory_catalog = on;
+CREATE TABLE inh_perm (a int, b text) DISTRIBUTED BY (a);
+CREATE TEMP TABLE inh_mem (c text) INHERITS (inh_perm);
+-- A plain scan sees on-disk rows only, so these must stay empty.
+SELECT attname FROM pg_attribute
+  WHERE attrelid = 'inh_mem'::regclass AND attnum > 0 ORDER BY attnum;
+
+ALTER TABLE inh_perm ADD COLUMN d int;
+SELECT attname FROM pg_attribute
+  WHERE attrelid = 'inh_mem'::regclass AND attnum > 0 ORDER BY attnum;
+-- A column of a non-pinned type records a pg_depend row for the child.
+CREATE TYPE inh_enum AS ENUM ('x');
+ALTER TABLE inh_perm ADD COLUMN e inh_enum;
+SELECT attname FROM pg_attribute
+  WHERE attrelid = 'inh_mem'::regclass AND attnum > 0 ORDER BY attnum;
+
+ALTER TABLE inh_perm ADD COLUMN f int DEFAULT 7;
+ALTER TABLE inh_perm ALTER COLUMN a SET DEFAULT 1;
+ALTER TABLE inh_perm ADD CONSTRAINT inh_chk CHECK (a > 0);
+ALTER TABLE inh_perm ALTER COLUMN b TYPE varchar(200);
+ALTER TABLE inh_perm ALTER COLUMN a TYPE bigint;
+INSERT INTO inh_mem VALUES (2, 'x', 'c', 4, 'x', 5);
+-- The defaults and the check constraint apply to the child.
+INSERT INTO inh_mem (b, c) VALUES ('y', 'c');
+SELECT a, b, c, d, e, f FROM ONLY inh_mem ORDER BY a;
+ALTER TABLE inh_perm DROP COLUMN f;
+ALTER TABLE inh_perm DROP COLUMN e;
+ALTER TABLE inh_perm DROP COLUMN d;
+ALTER TABLE inh_perm DROP CONSTRAINT inh_chk;
+-- The child has no default and no check constraint left.
+INSERT INTO inh_mem (a, b, c) VALUES (-1, 'z', 'c');
+SELECT a, b, c FROM ONLY inh_mem ORDER BY a;
+SELECT attname FROM pg_attribute
+  WHERE attrelid = 'inh_mem'::regclass AND attnum > 0 ORDER BY attnum;
+DROP TABLE inh_mem;
+DROP TYPE inh_enum;
+DROP TABLE inh_perm;
+
+-- The same for a temporary typed table reached through ALTER TYPE ... CASCADE.
+CREATE TYPE inh_typed AS (a int);
+CREATE TEMP TABLE inh_typed_t OF inh_typed;
+ALTER TYPE inh_typed ADD ATTRIBUTE b int CASCADE;
+SELECT attname FROM pg_attribute
+  WHERE attrelid = 'inh_typed_t'::regclass AND attnum > 0 ORDER BY attnum;
+ALTER TYPE inh_typed ALTER ATTRIBUTE a TYPE bigint CASCADE;
+SELECT a FROM inh_typed_t;
+ALTER TYPE inh_typed DROP ATTRIBUTE b CASCADE;
+DROP TABLE inh_typed_t;
+DROP TYPE inh_typed;
+RESET gp_enable_temp_memory_catalog;
+
+-- The same for an in-memory temporary partition of a partitioned table on disk.
+SET gp_enable_temp_memory_catalog = off;
+CREATE TEMP TABLE mix_parted (a int NOT NULL, b text, PRIMARY KEY (a)) DISTRIBUTED BY (a) PARTITION BY RANGE (a);
+SET gp_enable_temp_memory_catalog = on;
+CREATE TEMP TABLE mix_part (a int NOT NULL, b text) DISTRIBUTED BY (a);
+ALTER TABLE mix_parted ATTACH PARTITION mix_part FOR VALUES FROM (0) TO (100);
+INSERT INTO mix_part VALUES (50, 'fifty');
+SELECT tableoid::regclass AS attached, a, b FROM mix_parted;
+-- A plain scan sees on-disk rows only, so every count must be zero.
+SELECT 'inheritance rows' AS on_disk, count(*) FROM pg_inherits WHERE inhrelid = 'mix_part'::regclass
+UNION ALL SELECT 'index inheritance rows', count(*) FROM pg_inherits WHERE inhparent = 'mix_parted_pkey'::regclass
+UNION ALL SELECT 'dependencies', count(*) FROM pg_depend WHERE classid = 'pg_class'::regclass AND objid = 'mix_part'::regclass
+UNION ALL SELECT 'indexes', count(*) FROM pg_index WHERE indrelid = 'mix_part'::regclass
+UNION ALL SELECT 'constraints', count(*) FROM pg_constraint WHERE conrelid = 'mix_part'::regclass
+ORDER BY on_disk;
+-- The partition is altered through the parent as well.
+ALTER TABLE mix_parted ADD COLUMN c int DEFAULT 7;
+ALTER TABLE mix_parted ADD CONSTRAINT mix_chk CHECK (a > 0);
+ALTER TABLE mix_parted ALTER COLUMN b TYPE varchar(60);
+INSERT INTO mix_part VALUES (60, 'sixty');
+SELECT tableoid::regclass AS relation, a, b, c FROM mix_parted ORDER BY a;
+INSERT INTO mix_part VALUES (-1, 'minus');
+DROP TABLE mix_parted;
+RESET gp_enable_temp_memory_catalog;

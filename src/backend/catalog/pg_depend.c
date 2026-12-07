@@ -104,6 +104,13 @@ recordMultipleDependencies(const ObjectAddress *depender,
 							   getObjectDescription(referenced)),
 					 errhint("Reference only objects that outlive the session.")));
 
+		/* Nor may such an edge start at one. */
+		Assert(IsTempTableScope() ||
+			   !((depender->classId == RelationRelationId &&
+				  tempcat_relation_is_virtual(depender->objectId)) ||
+				 (depender->classId == TypeRelationId &&
+				  tempcat_type_is_virtual(depender->objectId))));
+
 		/*
 		 * If the referenced object is pinned by the system, there's no real
 		 * need to record dependencies on it.  This saves lots of space in
