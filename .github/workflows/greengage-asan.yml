@@ -25,7 +25,14 @@ env:
   # inputs context is empty on pull_request, and ic_gpdb.bash treats an empty
   # MAKE_TEST_COMMAND as fatal.  It lives at the workflow level because the
   # env context is not available in jobs.<job>.env.
-  DEFAULT_MAKE_TEST_COMMAND: "-k PGOPTIONS='-c optimizer=on' installcheck"
+  #
+  # MAX_CONNECTIONS caps how many tests of a parallel group pg_regress runs
+  # at once.  Every AddressSanitizer-instrumented backend carries several
+  # times its usual memory footprint, and the largest schedule groups keep
+  # 21 heavy test sessions in the air at once; that exceeds the runner's
+  # 16 GB of RAM and gets the whole job killed.  12 stays well below the
+  # group sizes observed to run without pressure.
+  DEFAULT_MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=12 PGOPTIONS='-c optimizer=on' installcheck"
 
 jobs:
   # Builds its own image with --enable-asan and fails on any AddressSanitizer
@@ -45,8 +52,9 @@ jobs:
 
       # The ASan-instrumented regress runs transiently need more than the
       # runner's 16 GB of RAM, and the hosted runner kills the whole job
-      # with SIGKILL (exit code 137) under memory pressure.  Swap absorbs
-      # the peaks, e.g. the 21-test parallel group of installcheck.
+      # with SIGKILL (exit code 137) under memory pressure.  The test
+      # command caps test concurrency for the big groups (MAX_CONNECTIONS
+      # above); swap absorbs whatever peaks remain.
       - name: Add swap
         run: |
           sudo fallocate -l 16G /mnt/swapfile
