@@ -42,6 +42,7 @@
 #include "storage/proc.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
+#include "utils/memtripwire.h"
 #include "utils/memutils.h"
 #include "utils/faultinjector.h"
 
@@ -2277,7 +2278,8 @@ rx_tw_ensure(RxBufferPool *p)
 {
 	int			cap = 256;
 
-	if (rx_tw_pool != NULL)
+	/* Detector disarmed (unit tests): stay NULL, push/pop no-op. */
+	if (rx_tw_pool != NULL || memtripwire_disabled)
 		return;
 
 	while (cap < 4 * p->maxCount && cap < (1 << 20))

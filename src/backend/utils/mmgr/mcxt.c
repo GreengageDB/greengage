@@ -87,6 +87,9 @@ typedef struct MemTripwireEvent
 static MemTripwireEvent *memTripwireTable = NULL;
 static bool memTripwireInDump = false;
 
+/* Kill switch, set by the unit-test binaries; see utils/memtripwire.h. */
+bool		memtripwire_disabled = false;
+
 static void
 memtripwire_capture(void **out)
 {
@@ -164,7 +167,7 @@ memtripwire_record_alloc(void *pointer)
 {
 	MemTripwireEvent *e;
 
-	if (pointer == NULL)
+	if (pointer == NULL || memtripwire_disabled)
 		return;
 	memtripwire_ensure_table();
 	if (memTripwireTable == NULL)
@@ -181,7 +184,7 @@ memtripwire_record_free(void *pointer)
 {
 	MemTripwireEvent *e;
 
-	if (pointer == NULL)
+	if (pointer == NULL || memtripwire_disabled)
 		return;
 	memtripwire_ensure_table();
 	if (memTripwireTable == NULL)
@@ -1629,26 +1632,30 @@ pfree(void *pointer)
 	 * wild jump through a garbage context.  Either way the caller on this
 	 * stack is the guilty one.
 	 */
-	VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
-							  sizeof(header->requested_size));
-	if (header->requested_size == 0xFFFFFFFF)
-		ereport(PANIC,
-				(errmsg("pfree of an already-freed chunk %p", pointer),
-				 errdetail("%s", memtripwire_attribution(pointer)),
-				 errprintstack(true)));
+	if (!memtripwire_disabled)
+	{
+		VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
+								  sizeof(header->requested_size));
+		if (header->requested_size == 0xFFFFFFFF)
+			ereport(PANIC,
+					(errmsg("pfree of an already-freed chunk %p", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
 
-	/*
-	 * ADBDEV-11099 tripwire: verify the chunk header before dereferencing
-	 * it.  A scribbled header (rogue write into the freelist link) would
-	 * otherwise send the context lookup through arbitrary memory.
-	 */
-	VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
-							  sizeof(header->header_guard));
-	if (header->header_guard != memtripwire_chunk_guard(header))
-		ereport(PANIC,
-				(errmsg("chunk header of %p is corrupted", pointer),
-				 errdetail("%s", memtripwire_attribution(pointer)),
-				 errprintstack(true)));
+		/*
+		 * ADBDEV-11099 tripwire: verify the chunk header before
+		 * dereferencing it.  A scribbled header (rogue write into the
+		 * freelist link) would otherwise send the context lookup through
+		 * arbitrary memory.
+		 */
+		VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
+								  sizeof(header->header_guard));
+		if (header->header_guard != memtripwire_chunk_guard(header))
+			ereport(PANIC,
+					(errmsg("chunk header of %p is corrupted", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
+	}
 #endif
 
 	context = header->sharedHeader->context;
@@ -1725,21 +1732,24 @@ repalloc(void *pointer, Size size)
 	 * through the context the same way, and a stale pointer reallocated or
 	 * double freed is just as corrupting here.
 	 */
-	VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
-							  sizeof(header->requested_size));
-	if (header->requested_size == 0xFFFFFFFF)
-		ereport(PANIC,
-				(errmsg("repalloc of an already-freed chunk %p", pointer),
-				 errdetail("%s", memtripwire_attribution(pointer)),
-				 errprintstack(true)));
+	if (!memtripwire_disabled)
+	{
+		VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
+								  sizeof(header->requested_size));
+		if (header->requested_size == 0xFFFFFFFF)
+			ereport(PANIC,
+					(errmsg("repalloc of an already-freed chunk %p", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
 
-	VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
-							  sizeof(header->header_guard));
-	if (header->header_guard != memtripwire_chunk_guard(header))
-		ereport(PANIC,
-				(errmsg("chunk header of %p is corrupted", pointer),
-				 errdetail("%s", memtripwire_attribution(pointer)),
-				 errprintstack(true)));
+		VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
+								  sizeof(header->header_guard));
+		if (header->header_guard != memtripwire_chunk_guard(header))
+			ereport(PANIC,
+					(errmsg("chunk header of %p is corrupted", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
+	}
 #endif
 
 	context = header->sharedHeader->context;
@@ -1857,21 +1867,24 @@ repalloc_huge(void *pointer, Size size)
 	/*
 	 * ADBDEV-11099 tripwire: same checks as in pfree() and repalloc().
 	 */
-	VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
-							  sizeof(header->requested_size));
-	if (header->requested_size == 0xFFFFFFFF)
-		ereport(PANIC,
-				(errmsg("repalloc_huge of an already-freed chunk %p", pointer),
-				 errdetail("%s", memtripwire_attribution(pointer)),
-				 errprintstack(true)));
+	if (!memtripwire_disabled)
+	{
+		VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
+								  sizeof(header->requested_size));
+		if (header->requested_size == 0xFFFFFFFF)
+			ereport(PANIC,
+					(errmsg("repalloc_huge of an already-freed chunk %p", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
 
-	VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
-							  sizeof(header->header_guard));
-	if (header->header_guard != memtripwire_chunk_guard(header))
-		ereport(PANIC,
-				(errmsg("chunk header of %p is corrupted", pointer),
-				 errdetail("%s", memtripwire_attribution(pointer)),
-				 errprintstack(true)));
+		VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
+								  sizeof(header->header_guard));
+		if (header->header_guard != memtripwire_chunk_guard(header))
+			ereport(PANIC,
+					(errmsg("chunk header of %p is corrupted", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
+	}
 #endif
 
 	context = header->sharedHeader->context;

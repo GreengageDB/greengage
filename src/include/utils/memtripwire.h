@@ -72,6 +72,16 @@ memtripwire_chunk_guard(const StandardChunkHeader *chunk)
 }
 
 /*
+ * Kill switch for the tripwires, set by the unit-test binaries (see
+ * src/test/unit/mock/main_mock.c).  The unit tests link the real allocator
+ * objects but drive them with hand-built state and depend on immediate
+ * reuse of freed chunks, so the quarantine and the checks are turned off
+ * there.  Everywhere else (server debug builds, soaks, ASan builds) the
+ * tripwires are active.
+ */
+extern bool memtripwire_disabled;
+
+/*
  * Lifetime attribution: best-effort record of where the chunk was allocated
  * and where it was freed (twice).  Recorded at native palloc/pfree speed
  * with a backtrace() capture; never fires on its own.  The text is printed

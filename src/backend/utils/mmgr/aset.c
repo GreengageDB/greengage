@@ -360,6 +360,8 @@ AllocSetRefreshGuard(AllocChunk chunk)
  */
 #define ALLOC_TRIPWIRE_VERIFY_GUARD(chunk) \
 	do { \
+		if (memtripwire_disabled) \
+			break; \
 		VALGRIND_MAKE_MEM_DEFINED(&(chunk)->header_guard, \
 								  sizeof((chunk)->header_guard)); \
 		if ((chunk)->header_guard != \
@@ -1455,16 +1457,19 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 		 * stop here instead, with the stack of whoever feeds this
 		 * freelist.
 		 */
-		VALGRIND_MAKE_MEM_DEFINED(&chunk->requested_size,
-								  sizeof(chunk->requested_size));
-		if (chunk->requested_size != 0xFFFFFFFF)
-			ereport(PANIC,
-					(errmsg("in-use chunk %p popped from freelist of \"%s\"",
-							AllocChunkGetPointer(chunk), set->header.name),
-					 errdetail("%s",
-							   memtripwire_attribution(AllocChunkGetPointer(chunk))),
-					 errprintstack(true)));
-		ALLOC_TRIPWIRE_VERIFY_GUARD(chunk);
+		if (!memtripwire_disabled)
+		{
+			VALGRIND_MAKE_MEM_DEFINED(&chunk->requested_size,
+									  sizeof(chunk->requested_size));
+			if (chunk->requested_size != 0xFFFFFFFF)
+				ereport(PANIC,
+						(errmsg("in-use chunk %p popped from freelist of \"%s\"",
+								AllocChunkGetPointer(chunk), set->header.name),
+						 errdetail("%s",
+								   memtripwire_attribution(AllocChunkGetPointer(chunk))),
+						 errprintstack(true)));
+			ALLOC_TRIPWIRE_VERIFY_GUARD(chunk);
+		}
 #endif
 
 		set->freelist[fidx] = (AllocChunk) chunk->sharedHeader;
@@ -1715,14 +1720,17 @@ AllocSetFreeImpl(MemoryContext context, void *pointer, bool isHeader)
 	 * the retirement of shared-header chunks from AllocFreeInfo() -- so
 	 * verify here as well.
 	 */
-	VALGRIND_MAKE_MEM_DEFINED(&chunk->requested_size,
-							  sizeof(chunk->requested_size));
-	if (chunk->requested_size == 0xFFFFFFFF)
-		ereport(PANIC,
-				(errmsg("pfree of an already-freed chunk %p", pointer),
-				 errdetail("%s", memtripwire_attribution(pointer)),
-				 errprintstack(true)));
-	ALLOC_TRIPWIRE_VERIFY_GUARD(chunk);
+	if (!memtripwire_disabled)
+	{
+		VALGRIND_MAKE_MEM_DEFINED(&chunk->requested_size,
+								  sizeof(chunk->requested_size));
+		if (chunk->requested_size == 0xFFFFFFFF)
+			ereport(PANIC,
+					(errmsg("pfree of an already-freed chunk %p", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
+		ALLOC_TRIPWIRE_VERIFY_GUARD(chunk);
+	}
 #endif
 
 	Assert(chunk->size > 0);
@@ -1814,8 +1822,13 @@ AllocSetFreeImpl(MemoryContext context, void *pointer, bool isHeader)
 		 * an aliasing chain.  Refreshes the guard as a side effect when it
 		 * evicts; refresh it here for the quarantined chunk itself.
 		 */
-		AllocSetQuarantinePush(set, chunk, fidx);
-		AllocSetRefreshGuard(chunk);
+		if (memtripwire_disabled)
+			set->freelist[fidx] = chunk;
+		else
+		{
+			AllocSetQuarantinePush(set, chunk, fidx);
+			AllocSetRefreshGuard(chunk);
+		}
 #else
 		set->freelist[fidx] = chunk;
 #endif

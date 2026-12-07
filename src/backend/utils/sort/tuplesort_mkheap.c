@@ -145,6 +145,15 @@ mkheap_tw_init(MKHeap *mkheap, int expected)
 {
 	int			cap = MKHEAP_TW_MIN_CAP;
 
+	if (memtripwire_disabled)
+	{
+		/* Detector disarmed (unit tests); the hooks no-op on tw_set=NULL. */
+		mkheap->tw_set = NULL;
+		mkheap->tw_cap = 0;
+		mkheap->tw_used = 0;
+		return;
+	}
+
 	while (cap < 2 * expected && cap < MKHEAP_TW_MAX_CAP)
 		cap <<= 1;
 

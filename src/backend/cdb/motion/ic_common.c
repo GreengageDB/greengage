@@ -208,6 +208,7 @@ RecvTupleChunk(MotionConn *conn, ChunkTransportState *transportStates)
 		 * every later free of either copy cascades through unrelated live
 		 * objects.
 		 */
+		if (!memtripwire_disabled)
 		{
 			TupleChunkListItem existing;
 
