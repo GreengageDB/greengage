@@ -28,10 +28,12 @@
 
 #include "miscadmin.h"
 #include "utils/memdebug.h"
+#include "utils/memtripwire.h"
 #include "utils/memutils.h"
 #include "utils/memaccounting.h"
 
 #include "cdb/cdbvars.h"                    /* gp_process_memory_cutoff_bytes */
+#include "utils/gp_alloc.h"                 /* gp_malloc for the attribution table */
 #include "inttypes.h"
 
 #ifdef HAVE_STDINT_H
@@ -50,6 +52,187 @@
 #if defined(CDB_PALLOC_TAGS) && !defined(CDB_PALLOC_CALLER_ID)
 #error "If CDB_PALLOC_TAGS is defined, CDB_PALLOC_CALLER_ID must be defined too"
 #endif
+
+#ifdef MEMORY_CONTEXT_CHECKING
+#include <execinfo.h>
+
+/*
+ * ADBDEV-11099 tripwire: lifetime attribution table.
+ *
+ * Best-effort record of the last palloc and the last two pfrees per chunk,
+ * with short return-address captures.  It never fires on its own; every
+ * tripwire PANIC (freed-marker check, header guard, freelist pop, MKHeap
+ * duplicate registration, tcItem duplicate allocation) prints the record
+ * via memtripwire_attribution(), which is how the silent seed free of an
+ * aliasing chain gets named.  The table is a fixed-size open-addressing
+ * hash; when a lookup misses past the probe limit an old entry is
+ * overwritten, so the oldest chunks simply lose their history.
+ *
+ * Not thread-safe by design: the rx thread never pallocs, and every reader
+ * of the table runs on the main thread on the way to a PANIC.
+ */
+#define MEMTRIPWIRE_TABLE_SLOTS	65536	/* power of two */
+#define MEMTRIPWIRE_PROBE_LIMIT	16
+#define MEMTRIPWIRE_STACK_DEPTH	3		/* frames stored per event */
+#define MEMTRIPWIRE_SKIP_FRAMES	3		/* capture + record_* + palloc */
+
+typedef struct MemTripwireEvent
+{
+	void	   *key;
+	void	   *alloc_stack[MEMTRIPWIRE_STACK_DEPTH];
+	void	   *free_stack[MEMTRIPWIRE_STACK_DEPTH];
+	void	   *prev_free_stack[MEMTRIPWIRE_STACK_DEPTH];
+} MemTripwireEvent;
+
+static MemTripwireEvent *memTripwireTable = NULL;
+static bool memTripwireInDump = false;
+
+static void
+memtripwire_capture(void **out)
+{
+	void	   *bt[MEMTRIPWIRE_SKIP_FRAMES + MEMTRIPWIRE_STACK_DEPTH];
+	int			n;
+	int			i;
+
+	n = backtrace(bt, lengthof(bt));
+	for (i = 0; i < MEMTRIPWIRE_STACK_DEPTH; i++)
+		out[i] = (n > MEMTRIPWIRE_SKIP_FRAMES + i) ?
+			bt[MEMTRIPWIRE_SKIP_FRAMES + i] : NULL;
+}
+
+static inline uint64
+memtripwire_hash(void *ptr)
+{
+	uint64		h = (uint64) (uintptr_t) ptr;
+
+	h ^= h >> 12;
+	h *= UINT64CONST(0x9E3779B97F4A7C15);
+	h ^= h >> 29;
+	return h;
+}
+
+/*
+ * Find the entry for pointer, inserting a blank one if necessary.  If the
+ * probe overflows without a match or an empty slot, overwrite the home
+ * slot: the chunk whose history is lost is the least recently touched one
+ * at that position.
+ */
+static MemTripwireEvent *
+memtripwire_lookup_or_insert(void *key)
+{
+	uint64		h = memtripwire_hash(key);
+	int			probe;
+	MemTripwireEvent *e;
+
+	for (probe = 0; probe < MEMTRIPWIRE_PROBE_LIMIT; probe++)
+	{
+		e = &memTripwireTable[(h + probe) & (MEMTRIPWIRE_TABLE_SLOTS - 1)];
+
+		if (e->key == key)
+			return e;
+		if (e->key == NULL)
+		{
+			e->key = key;
+			return e;
+		}
+	}
+
+	/*
+	 * Probe overflow: overwrite the home slot.  The chunk whose history is
+	 * dropped is an arbitrary victim; attribution is best-effort.
+	 */
+	e = &memTripwireTable[h & (MEMTRIPWIRE_TABLE_SLOTS - 1)];
+	e->key = key;
+	return e;
+}
+
+static void
+memtripwire_ensure_table(void)
+{
+	if (memTripwireTable == NULL)
+	{
+		memTripwireTable = (MemTripwireEvent *)
+			gp_malloc(sizeof(MemTripwireEvent) * MEMTRIPWIRE_TABLE_SLOTS);
+		if (memTripwireTable != NULL)
+			memset(memTripwireTable, 0,
+				   sizeof(MemTripwireEvent) * MEMTRIPWIRE_TABLE_SLOTS);
+	}
+}
+
+void
+memtripwire_record_alloc(void *pointer)
+{
+	MemTripwireEvent *e;
+
+	if (pointer == NULL)
+		return;
+	memtripwire_ensure_table();
+	if (memTripwireTable == NULL)
+		return;
+
+	e = memtripwire_lookup_or_insert(pointer);
+	memtripwire_capture(e->alloc_stack);
+	memset(e->free_stack, 0, sizeof(e->free_stack));
+	memset(e->prev_free_stack, 0, sizeof(e->prev_free_stack));
+}
+
+void
+memtripwire_record_free(void *pointer)
+{
+	MemTripwireEvent *e;
+
+	if (pointer == NULL)
+		return;
+	memtripwire_ensure_table();
+	if (memTripwireTable == NULL)
+		return;
+
+	e = memtripwire_lookup_or_insert(pointer);
+	memcpy(e->prev_free_stack, e->free_stack, sizeof(e->free_stack));
+	memtripwire_capture(e->free_stack);
+}
+
+/*
+ * Format the lifetime record of a chunk for errdetail().  Addresses are
+ * printed raw; map them through addr2line against the debug binary.
+ */
+const char *
+memtripwire_attribution(void *pointer)
+{
+	static char buf[512];
+	MemTripwireEvent *e;
+	uint64		h = memtripwire_hash(pointer);
+	int			probe;
+
+	buf[0] = '\0';
+
+	if (memTripwireTable == NULL || memTripwireInDump)
+		return buf;
+
+	memTripwireInDump = true;
+	for (probe = 0; probe < MEMTRIPWIRE_PROBE_LIMIT; probe++)
+	{
+		e = &memTripwireTable[(h + probe) & (MEMTRIPWIRE_TABLE_SLOTS - 1)];
+		if (e->key == pointer)
+		{
+			snprintf(buf, sizeof(buf),
+					 "lifetime: palloc'd at [%p %p %p]; freed at [%p %p %p]; "
+					 "freed earlier at [%p %p %p]",
+					 e->alloc_stack[0], e->alloc_stack[1], e->alloc_stack[2],
+					 e->free_stack[0], e->free_stack[1], e->free_stack[2],
+					 e->prev_free_stack[0], e->prev_free_stack[1],
+					 e->prev_free_stack[2]);
+			break;
+		}
+		if (e->key == NULL)
+			break;
+	}
+	memTripwireInDump = false;
+
+	return buf;
+}
+
+#endif   /* MEMORY_CONTEXT_CHECKING */
 
 /* Maximum allowed length of the name of a context including the parent names prepended */
 #define MAX_CONTEXT_NAME_SIZE 200
@@ -1258,6 +1441,9 @@ MemoryContextAlloc(MemoryContext context, Size size)
 
 	ret = (*context->methods.alloc) (context, size);
 	VALGRIND_MEMPOOL_ALLOC(context, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 #ifdef PGTRACE_ENABLED
 	header = (StandardChunkHeader *)
@@ -1300,6 +1486,9 @@ MemoryContextAllocZero(MemoryContext context, Size size)
 
 	ret = (*context->methods.alloc) (context, size);
 	VALGRIND_MEMPOOL_ALLOC(context, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 	MemSetAligned(ret, 0, size);
 
@@ -1345,6 +1534,9 @@ MemoryContextAllocZeroAligned(MemoryContext context, Size size)
 
 	ret = (*context->methods.alloc) (context, size);
 	VALGRIND_MEMPOOL_ALLOC(context, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 	MemSetLoop(ret, 0, size);
 
@@ -1372,6 +1564,9 @@ palloc(Size size)
 
 	ret = (*CurrentMemoryContext->methods.alloc) (CurrentMemoryContext, size);
 	VALGRIND_MEMPOOL_ALLOC(CurrentMemoryContext, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 	return ret;
 }
@@ -1391,6 +1586,9 @@ palloc0(Size size)
 
 	ret = (*CurrentMemoryContext->methods.alloc) (CurrentMemoryContext, size);
 	VALGRIND_MEMPOOL_ALLOC(CurrentMemoryContext, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 	MemSetAligned(ret, 0, size);
 
@@ -1419,9 +1617,57 @@ pfree(void *pointer)
 	 */
 	StandardChunkHeader* header = (StandardChunkHeader *)
 		((char *) pointer - STANDARDCHUNKHEADERSIZE);
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: a chunk carrying the freed marker is being
+	 * freed a second time.  With the palloc quarantine active (the default
+	 * in debug builds) this is either an immediate double pfree or the
+	 * seed of an aliasing chain -- a pfree through a stale pointer to a
+	 * chunk that has been freed but not yet reallocated.  Without the
+	 * quarantine it is the chain's terminus, the crash that used to be a
+	 * wild jump through a garbage context.  Either way the caller on this
+	 * stack is the guilty one.
+	 */
+	VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
+							  sizeof(header->requested_size));
+	if (header->requested_size == 0xFFFFFFFF)
+		ereport(PANIC,
+				(errmsg("pfree of an already-freed chunk %p", pointer),
+				 errdetail("%s", memtripwire_attribution(pointer)),
+				 errprintstack(true)));
+
+	/*
+	 * ADBDEV-11099 tripwire: verify the chunk header before dereferencing
+	 * it.  A scribbled header (rogue write into the freelist link) would
+	 * otherwise send the context lookup through arbitrary memory.
+	 */
+	VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
+							  sizeof(header->header_guard));
+	if (header->header_guard != memtripwire_chunk_guard(header))
+		ereport(PANIC,
+				(errmsg("chunk header of %p is corrupted", pointer),
+				 errdetail("%s", memtripwire_attribution(pointer)),
+				 errprintstack(true)));
+#endif
+
 	context = header->sharedHeader->context;
 
-	AssertArg(MemoryContextIsValid(context));
+	/*
+	 * ADBDEV-11099 tripwire: validate the owning context before jumping
+	 * through its method table.  MemoryContextIsValid() is compiled out of
+	 * release builds, where a freed chunk's freelist link reads as a bogus
+	 * context pointer and produces exactly the unexplained wild jump seen
+	 * in the ADBDEV-11033 coredumps.  AllocSetContext is the only context
+	 * type in this tree, so this cannot fire for a normally allocated
+	 * chunk; when it fires, the process is doomed anyway and this merely
+	 * replaces the segfault with a named, explained panic.
+	 */
+	if (context == NULL || context->type != T_AllocSetContext)
+		ereport(PANIC,
+				(errmsg("pfree of chunk %p with corrupt owning context %p",
+						pointer, (void *) context),
+				 errprintstack(true)));
 
 #ifdef PGTRACE_ENABLED
 	PG_TRACE5(memctxt__free, 0, 0, 
@@ -1442,6 +1688,9 @@ pfree(void *pointer)
 		(*context->methods.free_p) (context, pointer);
 	else
 		Assert(header);   /* this assert never fails. Just here so we can set breakpoint in debugger. */
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_free(pointer);
+#endif
 	VALGRIND_MEMPOOL_FREE(context, pointer);
 }
 
@@ -1469,8 +1718,42 @@ repalloc(void *pointer, Size size)
 	 */
 	header = (StandardChunkHeader *)
 		((char *) pointer - STANDARDCHUNKHEADERSIZE);
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: same checks as in pfree(); repalloc dispatches
+	 * through the context the same way, and a stale pointer reallocated or
+	 * double freed is just as corrupting here.
+	 */
+	VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
+							  sizeof(header->requested_size));
+	if (header->requested_size == 0xFFFFFFFF)
+		ereport(PANIC,
+				(errmsg("repalloc of an already-freed chunk %p", pointer),
+				 errdetail("%s", memtripwire_attribution(pointer)),
+				 errprintstack(true)));
+
+	VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
+							  sizeof(header->header_guard));
+	if (header->header_guard != memtripwire_chunk_guard(header))
+		ereport(PANIC,
+				(errmsg("chunk header of %p is corrupted", pointer),
+				 errdetail("%s", memtripwire_attribution(pointer)),
+				 errprintstack(true)));
+#endif
+
 	context = header->sharedHeader->context;
-	AssertArg(MemoryContextIsValid(context));
+
+	/*
+	 * ADBDEV-11099 tripwire: see the comment in pfree().  Cannot fire for a
+	 * normally allocated chunk; converts a wild dispatch into a named
+	 * panic.
+	 */
+	if (context == NULL || context->type != T_AllocSetContext)
+		ereport(PANIC,
+				(errmsg("repalloc of chunk %p with corrupt owning context %p",
+						pointer, (void *) context),
+				 errprintstack(true)));
 
 	if (!AllocSizeIsValid(size))
 		MemoryContextError(ERRCODE_INTERNAL_ERROR,
@@ -1497,8 +1780,14 @@ repalloc(void *pointer, Size size)
 	context->callerLine = sline;
 #endif
 
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_free(pointer);
+#endif
 	ret = (*context->methods.realloc) (context, pointer, size);
 	VALGRIND_MEMPOOL_CHANGE(context, pointer, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 #ifdef PGTRACE_ENABLED
 	header = (StandardChunkHeader *)
@@ -1529,6 +1818,9 @@ MemoryContextAllocHuge(MemoryContext context, Size size)
 
 	ret = (*context->methods.alloc) (context, size);
 	VALGRIND_MEMPOOL_ALLOC(context, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 	return ret;
 }
@@ -1561,15 +1853,51 @@ repalloc_huge(void *pointer, Size size)
 	 */
 	header = (StandardChunkHeader *)
 		((char *) pointer - STANDARDCHUNKHEADERSIZE);
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: same checks as in pfree() and repalloc().
+	 */
+	VALGRIND_MAKE_MEM_DEFINED(&header->requested_size,
+							  sizeof(header->requested_size));
+	if (header->requested_size == 0xFFFFFFFF)
+		ereport(PANIC,
+				(errmsg("repalloc_huge of an already-freed chunk %p", pointer),
+				 errdetail("%s", memtripwire_attribution(pointer)),
+				 errprintstack(true)));
+
+	VALGRIND_MAKE_MEM_DEFINED(&header->header_guard,
+							  sizeof(header->header_guard));
+	if (header->header_guard != memtripwire_chunk_guard(header))
+		ereport(PANIC,
+				(errmsg("chunk header of %p is corrupted", pointer),
+				 errdetail("%s", memtripwire_attribution(pointer)),
+				 errprintstack(true)));
+#endif
+
 	context = header->sharedHeader->context;
 
-	AssertArg(MemoryContextIsValid(context));
+	/*
+	 * ADBDEV-11099 tripwire: see the comment in pfree().  Cannot fire for a
+	 * normally allocated chunk; converts a wild dispatch into a named
+	 * panic.
+	 */
+	if (context == NULL || context->type != T_AllocSetContext)
+		ereport(PANIC,
+				(errmsg("repalloc_huge of chunk %p with corrupt owning context %p",
+						pointer, (void *) context),
+				 errprintstack(true)));
 
 	/* isReset must be false already */
 	Assert(!context->isReset);
 
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_free(pointer);
+#endif
 	ret = (*context->methods.realloc) (context, pointer, size);
 	VALGRIND_MEMPOOL_CHANGE(context, pointer, ret, size);
+#ifdef MEMORY_CONTEXT_CHECKING
+	memtripwire_record_alloc(ret);
+#endif
 
 	return ret;
 }
