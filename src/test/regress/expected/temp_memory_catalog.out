@@ -1091,3 +1091,25 @@ ERROR:  new row for relation "mix_part" violates check constraint "mix_chk"
 DETAIL:  Failing row contains (-1, minus, 7).
 DROP TABLE mix_parted;
 RESET gp_enable_temp_memory_catalog;
+-- A temporary table kept on disk cannot become a child of an in-memory temporary one.
+SET gp_enable_temp_memory_catalog = off;
+CREATE TEMP TABLE rev_part (a int NOT NULL, b text) DISTRIBUTED BY (a);
+SET gp_enable_temp_memory_catalog = on;
+CREATE TEMP TABLE rev_parent (a int NOT NULL, b text) DISTRIBUTED BY (a);
+CREATE TEMP TABLE rev_parted (a int NOT NULL, b text) DISTRIBUTED BY (a) PARTITION BY RANGE (a);
+ALTER TABLE rev_parted ATTACH PARTITION rev_part FOR VALUES FROM (0) TO (100);
+ERROR:  cannot attach a temporary relation kept on disk as partition of temporary relation "rev_parted"
+DETAIL:  The partitioned table exists only in the creating session.
+ALTER TABLE rev_part INHERIT rev_parent;
+ERROR:  cannot create a permanent object that depends on a temporary one
+DETAIL:  table rev_parent is temporary: it exists only in the creating session.
+SELECT relispartition FROM pg_class WHERE relname = 'rev_part';
+ relispartition 
+----------------
+ f
+(1 row)
+
+DROP TABLE rev_parted;
+DROP TABLE rev_parent;
+DROP TABLE rev_part;
+RESET gp_enable_temp_memory_catalog;
