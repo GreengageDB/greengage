@@ -28,11 +28,12 @@ env:
   #
   # MAX_CONNECTIONS caps how many tests of a parallel group pg_regress runs
   # at once.  Every AddressSanitizer-instrumented backend carries several
-  # times its usual memory footprint, and the largest schedule groups keep
-  # 21 heavy test sessions in the air at once; that exceeds the runner's
-  # 16 GB of RAM and gets the whole job killed.  12 stays well below the
-  # group sizes observed to run without pressure.
-  DEFAULT_MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=12 PGOPTIONS='-c optimizer=on' installcheck"
+  # times its usual memory footprint, and with the memory bugs fixed the
+  # whole suite runs to completion, so the sustained footprint of the later
+  # schedule groups is what sets the ceiling: at 12 the run still ended with
+  # the runner terminating the job under memory pressure.  8 keeps the
+  # peak well below that.
+  DEFAULT_MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=8 PGOPTIONS='-c optimizer=on' installcheck"
 
 jobs:
   # Builds its own image with --enable-asan and fails on any AddressSanitizer
@@ -99,7 +100,11 @@ jobs:
             --sysctl 'kernel.sem=500 1024000 200 4096' \
             "$IMAGE" \
             /bin/bash -c '
-              bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
+              # Bound the suite so a hang cannot outlive the job: on timeout
+              # the step fails gracefully and the log collection below still
+              # runs, leaving behind the state the suite died in.
+              timeout --signal=ABRT --kill-after=5m 3h \
+                bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
               rc=$?
               # Reports go to stderr: server logs, gpinitsystem logs, test output
               dirs="/home/gpadmin/gpAdminLogs

@@ -48,7 +48,7 @@ install: install-asan-environment
 
 install-asan-environment:
 	mkdir -p $(DESTDIR)$(prefix)/etc/environment.d
-	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0}' \
+	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0:quarantine_size_mb=16:malloc_context_size=15}' \
 	  > $(DESTDIR)$(prefix)/etc/environment.d/50-asan.conf
 endif
 
