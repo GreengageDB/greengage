@@ -428,7 +428,8 @@ static void find_cols(AggState *aggstate, Bitmapset **aggregated,
 					  Bitmapset **unaggregated);
 static bool find_cols_walker(Node *node, FindColsContext *context);
 static void build_hash_tables(AggState *aggstate);
-static void build_hash_table(AggState *aggstate, int setno, long nbuckets);
+static void build_hash_table(AggState *aggstate, int setno, long nbuckets,
+							 MemoryContext bucketcxt);
 static void hashagg_recompile_expressions(AggState *aggstate, bool minslot,
 										  bool nullcheck);
 static long hash_choose_num_buckets(double hashentrysize,
@@ -1517,10 +1518,13 @@ find_cols_walker(Node *node, FindColsContext *context)
  * The contents of the hash tables always live in the hashcontext's per-tuple
  * memory context (there is only one of these for all tables together, since
  * they are all reset at the same time).
+ * All bucket arrays share a child of the metadata context so spill replay
+ * can reclaim their memory without rebuilding the comparison expressions.
  */
 static void
 build_hash_tables(AggState *aggstate)
 {
+	MemoryContext bucketcxt = NULL;
 	int				setno;
 
 	for (setno = 0; setno < aggstate->num_hashes; ++setno)
@@ -1531,6 +1535,7 @@ build_hash_tables(AggState *aggstate)
 
 		if (perhash->hashtable != NULL)
 		{
+			bucketcxt = perhash->hashtable->hashtab->ctx;
 			ResetTupleHashTable(perhash->hashtable);
 			continue;
 		}
@@ -1543,7 +1548,11 @@ build_hash_tables(AggState *aggstate)
 		nbuckets = hash_choose_num_buckets(
 			aggstate->hashentrysize, perhash->aggnode->numGroups, memory);
 
-		build_hash_table(aggstate, setno, nbuckets);
+		if (bucketcxt == NULL)
+			bucketcxt = AllocSetContextCreate(aggstate->hash_metacxt,
+											 "HashAgg buckets",
+											 ALLOCSET_START_SMALL_SIZES);
+		build_hash_table(aggstate, setno, nbuckets, bucketcxt);
 
 		/* initialize some statistic info of hash table */
 		perhash->num_output_groups = 0;
@@ -1563,7 +1572,8 @@ build_hash_tables(AggState *aggstate)
  * Build a single hashtable for this grouping set.
  */
 static void
-build_hash_table(AggState *aggstate, int setno, long nbuckets)
+build_hash_table(AggState *aggstate, int setno, long nbuckets,
+				 MemoryContext bucketcxt)
 {
 	AggStatePerHash perhash = &aggstate->perhash[setno];
 	MemoryContext	metacxt = aggstate->hash_metacxt;
@@ -1582,7 +1592,7 @@ build_hash_table(AggState *aggstate, int setno, long nbuckets)
 	 */
 	additionalsize = aggstate->numtrans * sizeof(AggStatePerGroupData);
 
-	perhash->hashtable = BuildTupleHashTableExt(
+	perhash->hashtable = BuildTupleHashTableWithBucketContext(
 		&aggstate->ss.ps,
 		perhash->hashslot->tts_tupleDescriptor,
 		perhash->numCols,
@@ -1593,6 +1603,7 @@ build_hash_table(AggState *aggstate, int setno, long nbuckets)
 		nbuckets,
 		additionalsize,
 		metacxt,
+		bucketcxt,
 		hashcxt,
 		tmpcxt,
 		DO_AGGSPLIT_SKIPFINAL(aggstate->aggsplit));
@@ -2771,6 +2782,38 @@ agg_fill_hash_table(AggState *aggstate)
 }
 
 /*
+ * Clear the buckets for the next spill batch. If a table grew, reset the
+ * shared bucket context once and rebuild every table at its initial size.
+ */
+static void
+hashagg_reset_buckets(AggState *aggstate)
+{
+	MemoryContext bucketcxt = NULL;
+
+	for (int setno = 0; setno < aggstate->num_hashes; setno++)
+	{
+		TupleHashTable hashtable = aggstate->perhash[setno].hashtable;
+
+		if (TupleHashTableHasGrown(hashtable))
+		{
+			bucketcxt = hashtable->hashtab->ctx;
+			MemoryContextReset(bucketcxt);
+			break;
+		}
+	}
+
+	for (int setno = 0; setno < aggstate->num_hashes; setno++)
+	{
+		TupleHashTable hashtable = aggstate->perhash[setno].hashtable;
+
+		if (bucketcxt != NULL)
+			RebuildTupleHashTableBuckets(hashtable, bucketcxt);
+		else
+			ResetTupleHashTable(hashtable);
+	}
+}
+
+/*
  * If any data was spilled during hash aggregation, reset the hash table and
  * reprocess one batch of spilled data. After reprocessing a batch, the hash
  * table will again contain data, ready to be consumed by
@@ -2811,10 +2854,9 @@ agg_refill_hash_table(AggState *aggstate)
 	MemSet(aggstate->hash_pergroup, 0,
 		   sizeof(AggStatePerGroup) * aggstate->num_hashes);
 
-	/* free memory and reset hash tables */
+	/* Release the previous groups. */
 	ReScanExprContext(aggstate->hashcontext);
-	for (int setno = 0; setno < aggstate->num_hashes; setno++)
-		ResetTupleHashTable(aggstate->perhash[setno].hashtable);
+	hashagg_reset_buckets(aggstate);
 
 	aggstate->hash_ngroups_current = 0;
 

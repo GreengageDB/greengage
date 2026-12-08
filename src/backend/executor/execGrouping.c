@@ -137,6 +137,14 @@ execTuplesHashPrepare(int numCols,
  * presented.
  *****************************************************************************/
 
+/* Keep the initial sizing information private to the tuple hash routines. */
+typedef struct TupleHashTableStorage
+{
+	TupleHashTableData table;
+	uint32		initial_nelements;
+	uint64		initial_size;
+} TupleHashTableStorage;
+
 /*
  * Construct an empty TupleHashTable
  *
@@ -146,6 +154,7 @@ execTuplesHashPrepare(int numCols,
  *	nbuckets: initial estimate of hashtable size
  *	additionalsize: size of data stored in ->additional
  *	metacxt: memory context for long-lived allocation, but not per-entry data
+ *	bucketcxt: memory context for the hash table and its bucket array
  *	tablecxt: memory context in which to store table entries
  *	tempcxt: short-lived context for evaluation hash and comparison functions
  *
@@ -157,18 +166,20 @@ execTuplesHashPrepare(int numCols,
  * storage that will live as long as the hashtable does.
  */
 TupleHashTable
-BuildTupleHashTableExt(PlanState *parent,
-					   TupleDesc inputDesc,
-					   int numCols, AttrNumber *keyColIdx,
-					   const Oid *eqfuncoids,
-					   FmgrInfo *hashfunctions,
-					   Oid *collations,
-					   long nbuckets, Size additionalsize,
-					   MemoryContext metacxt,
-					   MemoryContext tablecxt,
-					   MemoryContext tempcxt,
-					   bool use_variable_hash_iv)
+BuildTupleHashTableWithBucketContext(PlanState *parent,
+									 TupleDesc inputDesc,
+									 int numCols, AttrNumber *keyColIdx,
+									 const Oid *eqfuncoids,
+									 FmgrInfo *hashfunctions,
+									 Oid *collations,
+									 long nbuckets, Size additionalsize,
+									 MemoryContext metacxt,
+									 MemoryContext bucketcxt,
+									 MemoryContext tablecxt,
+									 MemoryContext tempcxt,
+									 bool use_variable_hash_iv)
 {
+	TupleHashTableStorage *storage;
 	TupleHashTable hashtable;
 	Size		entrysize = sizeof(TupleHashEntryData) + additionalsize;
 	MemoryContext oldcontext;
@@ -176,9 +187,8 @@ BuildTupleHashTableExt(PlanState *parent,
 
 	/*
 	 * Many callers pass "long" values for nbuckets, which means that we can
-	 * receive a bogus value on 64-bit machines.  It seems unwise to change
-	 * this function's signature in released branches, so instead assume that
-	 * a negative input means long->int overflow occurred.
+	 * receive a bogus value on 64-bit machines.  Preserve the public
+	 * interface and assume a negative input means long->int overflow occurred.
 	 */
 	if (nbuckets <= 0)
 		nbuckets = INT_MAX;
@@ -190,7 +200,8 @@ BuildTupleHashTableExt(PlanState *parent,
 
 	oldcontext = MemoryContextSwitchTo(metacxt);
 
-	hashtable = (TupleHashTable) palloc(sizeof(TupleHashTableData));
+	storage = palloc(sizeof(TupleHashTableStorage));
+	hashtable = &storage->table;
 
 	hashtable->numCols = numCols;
 	hashtable->keyColIdx = keyColIdx;
@@ -217,7 +228,10 @@ BuildTupleHashTableExt(PlanState *parent,
 	else
 		hashtable->hash_iv = 0;
 
-	hashtable->hashtab = tuplehash_create(metacxt, nbuckets, hashtable);
+	storage->initial_nelements = nbuckets;
+	hashtable->hashtab = tuplehash_create(bucketcxt, storage->initial_nelements,
+										 hashtable);
+	storage->initial_size = hashtable->hashtab->size;
 
 	/*
 	 * We copy the input tuple descriptor just for safety --- we assume all
@@ -255,6 +269,27 @@ BuildTupleHashTableExt(PlanState *parent,
 	MemoryContextSwitchTo(oldcontext);
 
 	return hashtable;
+}
+
+TupleHashTable
+BuildTupleHashTableExt(PlanState *parent,
+						   TupleDesc inputDesc,
+						   int numCols, AttrNumber *keyColIdx,
+						   const Oid *eqfuncoids,
+						   FmgrInfo *hashfunctions,
+						   Oid *collations,
+						   long nbuckets, Size additionalsize,
+						   MemoryContext metacxt,
+						   MemoryContext tablecxt,
+						   MemoryContext tempcxt,
+						   bool use_variable_hash_iv)
+{
+	return BuildTupleHashTableWithBucketContext(parent, inputDesc, numCols,
+												keyColIdx, eqfuncoids,
+												hashfunctions, collations,
+												nbuckets, additionalsize,
+												metacxt, metacxt, tablecxt,
+												tempcxt, use_variable_hash_iv);
 }
 
 /*
@@ -297,6 +332,30 @@ void
 ResetTupleHashTable(TupleHashTable hashtable)
 {
 	tuplehash_reset(hashtable->hashtab);
+}
+
+bool
+TupleHashTableHasGrown(TupleHashTable hashtable)
+{
+	TupleHashTableStorage *storage = (TupleHashTableStorage *) hashtable;
+
+	return hashtable->hashtab->size > storage->initial_size;
+}
+
+/*
+ * Restore the initial capacity after the caller resets the bucket context.
+ * The old hashtab pointer is invalid after that reset.
+ */
+void
+RebuildTupleHashTableBuckets(TupleHashTable hashtable, MemoryContext bucketcxt)
+{
+	TupleHashTableStorage *storage = (TupleHashTableStorage *) hashtable;
+
+	Assert(MemoryContextGetParent(bucketcxt) == GetMemoryChunkContext(storage));
+
+	hashtable->hashtab = tuplehash_create(bucketcxt, storage->initial_nelements,
+										 hashtable);
+	Assert(hashtable->hashtab->size == storage->initial_size);
 }
 
 /*
