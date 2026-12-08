@@ -43,8 +43,12 @@ install: generate_greengage_path_file
 # deadlocks non-instrumented tools, procps' ps in particular.
 # log_path sends every report to a complete per-process file; with it set,
 # reports no longer reach the stderr the syslogger captures, so anything
-# reading reports must look at the files instead.  ${HOME} is expanded when
-# the file is sourced, i.e. by the user running the server.
+# reading reports must look at the files instead.  A failed log_path is
+# fatal (abort_on_error is on), and the directory must be writable by
+# whoever ends up sourcing this file: CI scripts su from root to gpadmin
+# without resetting HOME, so ${HOME} points wherever the source chain
+# started.  /var/tmp is world-writable on every supported image and gives
+# every user the same location.
 # 6.x: greengage_path.sh does not source this file yet; export ASAN_OPTIONS
 # or source the file manually.
 ifeq ($(enable_asan),yes)
@@ -52,7 +56,7 @@ install: install-asan-environment
 
 install-asan-environment:
 	mkdir -p $(DESTDIR)$(prefix)/etc/environment.d
-	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0:quarantine_size_mb=16:malloc_context_size=15:log_path=$${HOME}/asanlogs/asan}' \
+	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0:quarantine_size_mb=16:malloc_context_size=15:log_path=/var/tmp/asanlogs/asan}' \
 	  > $(DESTDIR)$(prefix)/etc/environment.d/50-asan.conf
 endif
 

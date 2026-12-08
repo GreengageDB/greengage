@@ -199,14 +199,16 @@ as usual:
   uninstrumented Pythons through psycopg2 (the runtime is told to tolerate
   its library position instead of being preloaded, which deadlocks `ps`),
   bounds the quarantine and stack-trace depth to keep memory use down, and
-  sends every report to a complete per-process file under `~/asanlogs/`.
+  sends every report to a complete per-process file under
+  `/var/tmp/asanlogs/`. That directory is fixed and world-writable on
+  purpose: a failed log_path is fatal, and the scripts driving an install
+  may run as root while the servers they start run as gpadmin.
 
-Reports go to `$HOME/asanlogs/asan.<pid>`. Processes that never source
+Reports go to `/var/tmp/asanlogs/asan.<pid>`. Processes that never source
 `greengage_path.sh` — for example ones `gpinitsystem` starts over ssh —
-and runs where the directory cannot be written fall back to standard
-error, landing in the server logs (`log/` and `pg_log/` in the data
-directories) and in test output. Either way, search for
-`ERROR: AddressSanitizer`: a test run that passes may still have found
+fall back to standard error, landing in the server logs (`log/` and
+`pg_log/` in the data directories) and in test output. Either way, search
+for `ERROR: AddressSanitizer`: a test run that passes may still have found
 bugs. Instrumented servers start slower, so `export PGCTLTIMEOUT=300`
 helps `pg_ctl`.
 
