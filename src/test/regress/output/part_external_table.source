@@ -497,11 +497,10 @@ explain (costs off) select * from part_mixed pm join filter_table ft on pm.b = f
 
 drop table part_mixed cascade;
 -- ORCA splits a scan of a partitioned table with external partitions into an
--- Append (Union All) of a Dynamic Seq Scan and a Dynamic Foreign Scan, giving
--- every child new column references. When only the heap child's DPE estimate
--- is used (it shrinks; the foreign child's does not), ORCA re-derives the
--- Union All statistics. That used to fail the assertion
--- "nullptr != first_child_histogram" and fall back to the Postgres planner.
+-- Append (Union All) of a Dynamic Seq Scan and a Dynamic Foreign Scan. The
+-- first child keeps the column references of the original scan and the other
+-- children get copies. Check that a join with dynamic partition elimination
+-- over such a table is planned by ORCA and returns the right rows.
 CREATE TABLE part_mixed_dpe (a int, b int) DISTRIBUTED BY (a) PARTITION BY RANGE (b);
 CREATE EXTERNAL TABLE p_dpe_ext (a int, b int) LOCATION ('file://@hostname@@abs_srcdir@/data/part1.csv') FORMAT 'csv';
 ALTER TABLE part_mixed_dpe ATTACH PARTITION p_dpe_ext FOR VALUES FROM (0) TO (10);

@@ -164,7 +164,8 @@ CXformExpandDynamicGetWithForeignPartitions::Transform(CXformContext *pxfctxt,
 		}
 		// The first union child reuses the original output colrefs, so that
 		// the union's output columns are the same as its first child's input
-		// columns, an invariant that CLogicalUnionAll relies on.
+		// columns. CXformPushJoinBelowUnionAll relies on that: it reuses the
+		// join predicate for the first child without remapping its columns.
 		popGet->PdrgpcrOutput()->AddRef();
 		CColRefArray *pdrgpcrNew = popGet->PdrgpcrOutput();
 		CLogicalDynamicGet *nonForeignDynamicGet =
