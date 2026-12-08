@@ -109,3 +109,23 @@ SELECT * FROM hashagg_spill.is_workfile_created('explain (analyze, verbose) SELE
 RESET work_mem;
 
 drop schema hashagg_spill cascade;
+
+-- Replay spilled grouping sets after a hash table has grown.
+BEGIN;
+SET LOCAL optimizer = off;
+
+-- The hash aggregate and function scan each get half the statement budget.
+SET LOCAL statement_mem = '1000kB';
+
+-- Accept a two-digit batch count or less, with at least one expansion.
+-- start_matchsubs
+-- m/Extra Text: hash table/
+-- s/(Extra Text: hash table\(s\): 4; \d+ groups total in) [1-9]\d? batches,.* total [1-9]\d* expansions\./$1 fewer than 100 batches; expansions occurred/
+-- end_matchsubs
+
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT i, i / 2, i / 3, i / 4, count(*)
+FROM generate_series(1, 32000) AS i
+GROUP BY GROUPING SETS ((i), (i / 2), (i / 3), (i / 4));
+
+COMMIT;
