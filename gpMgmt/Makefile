@@ -41,6 +41,10 @@ install: generate_greengage_path_file
 # aborts because the sanitizer runtime is not the first library.  Ask the
 # runtime to accept that instead of preloading it: a global LD_PRELOAD
 # deadlocks non-instrumented tools, procps' ps in particular.
+# log_path sends every report to a complete per-process file; with it set,
+# reports no longer reach the stderr the syslogger captures, so anything
+# reading reports must look at the files instead.  ${HOME} is expanded when
+# the file is sourced, i.e. by the user running the server.
 # 6.x: greengage_path.sh does not source this file yet; export ASAN_OPTIONS
 # or source the file manually.
 ifeq ($(enable_asan),yes)
@@ -48,7 +52,7 @@ install: install-asan-environment
 
 install-asan-environment:
 	mkdir -p $(DESTDIR)$(prefix)/etc/environment.d
-	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0:quarantine_size_mb=16:malloc_context_size=15}' \
+	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0:quarantine_size_mb=16:malloc_context_size=15:log_path=$${HOME}/asanlogs/asan}' \
 	  > $(DESTDIR)$(prefix)/etc/environment.d/50-asan.conf
 endif
 

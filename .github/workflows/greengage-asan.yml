@@ -100,20 +100,30 @@ jobs:
             --sysctl 'kernel.sem=500 1024000 200 4096' \
             "$IMAGE" \
             /bin/bash -c '
+              # Full ASan reports go to per-process files under ~/asanlogs
+              # (log_path in the installed 50-asan.conf), instead of the
+              # syslogger-truncated stderr excerpts.
+              mkdir -p /home/gpadmin/asanlogs
               # Bound the suite so a hang cannot outlive the job: on timeout
               # the step fails gracefully and the log collection below still
               # runs, leaving behind the state the suite died in.
               timeout --signal=ABRT --kill-after=5m 3h \
                 bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
               rc=$?
-              # Reports go to stderr: server logs, gpinitsystem logs, test output
-              dirs="/home/gpadmin/gpAdminLogs
+              # The report files: server logs, gpinitsystem logs, test output
+              dirs="/home/gpadmin/asanlogs
+                    /home/gpadmin/gpAdminLogs
                     /home/gpadmin/gpdb_src/gpAux/gpdemo/datadirs
                     /home/gpadmin/gpdb_src/src/test"
               if grep -rIl "ERROR: AddressSanitizer" $dirs 2>/dev/null; then
                 echo "::error::AddressSanitizer reports found"
                 grep -rIh -A60 "ERROR: AddressSanitizer" $dirs 2>/dev/null | head -n 400
                 rc=1
+              fi
+              # The report files are the only complete record; hand them to
+              # the mounted log volume the artifact step uploads.
+              if [ -d /home/gpadmin/asanlogs ] && ls /home/gpadmin/asanlogs/* >/dev/null 2>&1; then
+                cp -r /home/gpadmin/asanlogs /logs/asanlogs
               fi
               exit $rc'
 
