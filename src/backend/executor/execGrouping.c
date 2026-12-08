@@ -187,8 +187,9 @@ BuildTupleHashTableWithBucketContext(PlanState *parent,
 
 	/*
 	 * Many callers pass "long" values for nbuckets, which means that we can
-	 * receive a bogus value on 64-bit machines.  Preserve the public
-	 * interface and assume a negative input means long->int overflow occurred.
+	 * receive a bogus value on 64-bit machines.  It seems unwise to change
+	 * this function's signature in released branches, so instead assume that
+	 * a negative input means long->int overflow occurred.
 	 */
 	if (nbuckets <= 0)
 		nbuckets = INT_MAX;
