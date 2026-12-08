@@ -91,13 +91,19 @@ PdlRedoAdd(PendingRelXactDelete * pd)
 		HASHCTL		info =
 		{
 			.keysize = sizeof(TransactionId),
-			.entrysize = sizeof(PendingDeleteHtabNode)
+			.entrysize = sizeof(PendingDeleteHtabNode),
+			/*
+			 * Without an explicit hash function dynahash falls back to
+			 * string_hash, which reads the key as a NUL-terminated
+			 * string and runs past the end of the TransactionId.
+			 */
+			.hash = tag_hash
 		};
 
 		pendingDeletesRedo = hash_create("pendingDeletesRedo hash",
 										 32,
 										 &info,
-										 HASH_ELEM);
+										 HASH_ELEM | HASH_FUNCTION);
 	}
 
 	bool		found = false;
