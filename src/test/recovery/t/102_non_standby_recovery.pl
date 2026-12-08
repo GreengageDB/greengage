@@ -16,8 +16,12 @@ $node->append_conf(
 # Start the PostgreSQL server
 $node->start;
 
-# Take a backup of a running server
-$node->backup_fs_hot('testbackup');
+# backup_fs_hot() was removed with exclusive backup mode, so take a cold
+# backup and restart the node to continue the test. A clean shutdown switches
+# and archives WAL, ensuring that later changes are replayed during recovery.
+$node->stop;
+$node->backup_fs_cold('testbackup');
+$node->start;
 
 # Create a couple of tables: heap, append-optimized, columnar append-optimized
 # Restored cluster should replay these actions later
