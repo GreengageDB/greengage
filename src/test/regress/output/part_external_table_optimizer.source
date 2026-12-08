@@ -517,22 +517,22 @@ CREATE TABLE dpe_filter (a int) DISTRIBUTED BY (a);
 INSERT INTO dpe_filter VALUES (5), (11);
 ANALYZE dpe_filter;
 explain (costs off) select * from part_mixed_dpe pm join dpe_filter f on pm.b = f.a where pm.a > 0;
-                                    QUERY PLAN                                    
-----------------------------------------------------------------------------------
+                              QUERY PLAN                              
+----------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Hash Join
-         Hash Cond: (f.a = pm.b)
-         ->  Seq Scan on dpe_filter f
+         Hash Cond: (pm.b = f.a)
+         ->  Result
+               Filter: (pm.a > 0)
+               ->  Append
+                     ->  Dynamic Seq Scan on part_mixed_dpe pm
+                           Number of partitions to scan: 1 (out of 2)
+                     ->  Dynamic Foreign Scan on part_mixed_dpe pm
+                           Number of partitions to scan: 1 (out of 2)
          ->  Hash
-               ->  Redistribute Motion 3:3  (slice2; segments: 3)
-                     Hash Key: pm.b
-                     ->  Result
-                           Filter: (pm.a > 0)
-                           ->  Append
-                                 ->  Dynamic Seq Scan on part_mixed_dpe pm
-                                       Number of partitions to scan: 1 (out of 2)
-                                 ->  Dynamic Foreign Scan on part_mixed_dpe pm
-                                       Number of partitions to scan: 1 (out of 2)
+               ->  Partition Selector (selector id: $0)
+                     ->  Broadcast Motion 3:3  (slice2; segments: 3)
+                           ->  Seq Scan on dpe_filter f
  Optimizer: GPORCA
 (15 rows)
 
@@ -729,8 +729,8 @@ set optimizer_join_order = query;
 explain (costs off) select * from remap_pt p join remap_small s on p.b = s.b;
 NOTICE:  One or more columns in the following table(s) do not have statistics: remap_pt
 HINT:  For non-partitioned tables, run analyze <table_name>(<column_list>). For partitioned tables, run analyze rootpartition <table_name>(<column_list>). See log for columns missing statistics.
-                           QUERY PLAN                           
-----------------------------------------------------------------
+                             QUERY PLAN                              
+---------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Hash Join
          Hash Cond: (p.b = s.b)
@@ -740,10 +740,11 @@ HINT:  For non-partitioned tables, run analyze <table_name>(<column_list>). For 
                ->  Dynamic Foreign Scan on remap_pt p
                      Number of partitions to scan: 1 (out of 3)
          ->  Hash
-               ->  Broadcast Motion 3:3  (slice2; segments: 3)
-                     ->  Seq Scan on remap_small s
+               ->  Partition Selector (selector id: $0)
+                     ->  Broadcast Motion 3:3  (slice2; segments: 3)
+                           ->  Seq Scan on remap_small s
  Optimizer: GPORCA
-(12 rows)
+(13 rows)
 
 reset optimizer_join_order;
 reset optimizer_enable_push_join_below_union_all;
