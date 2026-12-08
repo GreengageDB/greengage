@@ -831,7 +831,7 @@
     <dxl:Plan Id="0" SpaceSize="6">
       <dxl:GatherMotion InputSegments="0,1,2" OutputSegments="-1">
         <dxl:Properties>
-          <dxl:Cost StartupCost="0" TotalCost="916.517406" Rows="1.000000" Width="8"/>
+          <dxl:Cost StartupCost="0" TotalCost="862.179837" Rows="1.000000" Width="8"/>
         </dxl:Properties>
         <dxl:ProjList>
           <dxl:ProjElem ColId="0" Alias="a">
@@ -845,7 +845,7 @@
         <dxl:SortingColumnList/>
         <dxl:Append IsTarget="false" IsZapped="false">
           <dxl:Properties>
-            <dxl:Cost StartupCost="0" TotalCost="916.517377" Rows="1.000000" Width="8"/>
+            <dxl:Cost StartupCost="0" TotalCost="862.179807" Rows="1.000000" Width="8"/>
           </dxl:Properties>
           <dxl:ProjList>
             <dxl:ProjElem ColId="0" Alias="a">
@@ -895,7 +895,7 @@
           </dxl:DynamicTableScan>
           <dxl:RandomMotion InputSegments="-1" OutputSegments="0,1,2">
             <dxl:Properties>
-              <dxl:Cost StartupCost="0" TotalCost="485.338036" Rows="1.000000" Width="8"/>
+              <dxl:Cost StartupCost="0" TotalCost="431.000466" Rows="1.000000" Width="8"/>
             </dxl:Properties>
             <dxl:ProjList>
               <dxl:ProjElem ColId="18" Alias="a">
@@ -909,7 +909,7 @@
             <dxl:SortingColumnList/>
             <dxl:DynamicForeignScan SelectorIds="" ForeignServerOid="13703" SelectedPartitionSet="2">
               <dxl:Properties>
-                <dxl:Cost StartupCost="0" TotalCost="485.338015" Rows="1.000000" Width="8"/>
+                <dxl:Cost StartupCost="0" TotalCost="431.000445" Rows="1.000000" Width="8"/>
               </dxl:Properties>
               <dxl:ProjList>
                 <dxl:ProjElem ColId="18" Alias="a">

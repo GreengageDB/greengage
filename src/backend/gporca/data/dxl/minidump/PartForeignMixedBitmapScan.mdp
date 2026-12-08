@@ -424,7 +424,7 @@ explain (costs off) select * from part_mixed pm where pm.a = 35 or pm.a = -5;
     <dxl:Plan Id="0" SpaceSize="2">
       <dxl:GatherMotion InputSegments="0,1,2" OutputSegments="-1">
         <dxl:Properties>
-          <dxl:Cost StartupCost="0" TotalCost="897.928178" Rows="3.000000" Width="8"/>
+          <dxl:Cost StartupCost="0" TotalCost="862.061762" Rows="3.000000" Width="8"/>
         </dxl:Properties>
         <dxl:ProjList>
           <dxl:ProjElem ColId="0" Alias="a">
@@ -438,7 +438,7 @@ explain (costs off) select * from part_mixed pm where pm.a = 35 or pm.a = -5;
         <dxl:SortingColumnList/>
         <dxl:Append IsTarget="false" IsZapped="false">
           <dxl:Properties>
-            <dxl:Cost StartupCost="0" TotalCost="897.928088" Rows="3.000000" Width="8"/>
+            <dxl:Cost StartupCost="0" TotalCost="862.061673" Rows="3.000000" Width="8"/>
           </dxl:Properties>
           <dxl:ProjList>
             <dxl:ProjElem ColId="0" Alias="a">
@@ -527,7 +527,7 @@ explain (costs off) select * from part_mixed pm where pm.a = 35 or pm.a = -5;
           </dxl:DynamicBitmapTableScan>
           <dxl:DynamicForeignScan SelectorIds="" ForeignServerOid="13703" SelectedPartitionSet="1:2">
             <dxl:Properties>
-              <dxl:Cost StartupCost="0" TotalCost="466.866717" Rows="3.000000" Width="8"/>
+              <dxl:Cost StartupCost="0" TotalCost="431.000302" Rows="3.000000" Width="8"/>
             </dxl:Properties>
             <dxl:ProjList>
               <dxl:ProjElem ColId="18" Alias="a">
