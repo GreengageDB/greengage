@@ -376,7 +376,12 @@ InitAOCSScanOpaque(SeqScanState *scanstate, Relation currentRelation)
 	Assert(currentRelation != NULL);
 
 	ncol = currentRelation->rd_att->natts;
-	proj = palloc0(ncol * sizeof(bool));
+	/*
+	 * A zero-column relation is legal (CREATE TABLE ()); palloc0(0) has no
+	 * usable bytes, but the fallback below writes proj[0] to keep the scan
+	 * projecting at least one column, so leave room for it.
+	 */
+	proj = palloc0(Max(ncol, 1) * sizeof(bool));
 	GetNeededColumnsForScan((Node *) scanstate->ss.ps.plan->targetlist, proj, ncol);
 	GetNeededColumnsForScan((Node *) scanstate->ss.ps.plan->qual, proj, ncol);
 
