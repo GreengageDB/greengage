@@ -193,19 +193,22 @@ as usual:
   regression test library carries its own copy of libpq globals.
   These defaults also reach processes that `gpinitsystem` starts over ssh
   without your environment. `ASAN_OPTIONS` overrides them flag by flag.
-* `make install` writes `$GPHOME/etc/environment.d/50-asan.conf`, which
-  `greengage_path.sh` sources on every host. It preloads the GCC sanitizer
-  runtime, because the management tools load the instrumented libpq into
-  Python through psycopg2, and turns off leak checking for the
-  uninstrumented programs that now run with it.
+* The install ships `$GPHOME/etc/environment.d/50-asan.conf`, which
+  `greengage_path.sh` sources on every host. It keeps leak checking off for
+  the management tools, which load the instrumented libpq into
+  uninstrumented Pythons through psycopg2 (the runtime is told to tolerate
+  its library position instead of being preloaded, which deadlocks `ps`),
+  bounds the quarantine and stack-trace depth to keep memory use down, and
+  sends every report to a complete per-process file under `~/asanlogs/`.
 
-Reports go to standard error, so they end up in the server logs (`log/` and
-`pg_log/` in the data directories) and in test output. Search for
-`ERROR: AddressSanitizer`: a test run that passes may still have found bugs.
-To get one file per process instead, export
-`ASAN_OPTIONS=log_path=/tmp/asan/asan` with an existing directory; it only
-applies to processes that inherit the variable. Instrumented servers start
-slower, so `export PGCTLTIMEOUT=300` helps `pg_ctl`.
+Reports go to `$HOME/asanlogs/asan.<pid>`. Processes that never source
+`greengage_path.sh` — for example ones `gpinitsystem` starts over ssh —
+and runs where the directory cannot be written fall back to standard
+error, landing in the server logs (`log/` and `pg_log/` in the data
+directories) and in test output. Either way, search for
+`ERROR: AddressSanitizer`: a test run that passes may still have found
+bugs. Instrumented servers start slower, so `export PGCTLTIMEOUT=300`
+helps `pg_ctl`.
 
 ### Building GPDB client tools on Windows
 
