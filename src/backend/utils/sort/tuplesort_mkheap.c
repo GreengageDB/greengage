@@ -949,7 +949,7 @@ mkheap_putAndGet_impl(MKHeap *mkheap, MKEntry *e)
 	 * here (it is returned to the caller, which writes it out and frees
 	 * it), and tmp is inserted below.
 	 */
-	if (!mke_is_empty(mkheap->p))
+	if (!mke_is_empty(mkheap->p) && mkheap->p->ptr != NULL)
 		mkheap_tw_remove(mkheap, mkheap->p->ptr);
 #endif
 	tmp = *e;
