@@ -1902,12 +1902,28 @@ CompareIndexInfo(IndexInfo *info1, IndexInfo *info2,
 	 */
 	for (i = 0; i < info1->ii_NumIndexAttrs; i++)
 	{
-		if (maplen < info2->ii_KeyAttrNumbers[i])
-			elog(ERROR, "incorrect attribute map");
-
-		if (attmap[info2->ii_KeyAttrNumbers[i] - 1] !=
-			info1->ii_KeyAttrNumbers[i])
+		/*
+		 * The key column of an expression index entry is InvalidAttrNumber
+		 * and has nothing to map: reading attmap[-1] for it is out of
+		 * bounds.  Skip such a column, and fail if only one of the indexes
+		 * has an expression in this position; the expressions themselves
+		 * are compared below.
+		 */
+		if (info1->ii_KeyAttrNumbers[i] == InvalidAttrNumber &&
+			info2->ii_KeyAttrNumbers[i] == InvalidAttrNumber)
+			/* both have an expression in this position */ ;
+		else if (info1->ii_KeyAttrNumbers[i] == InvalidAttrNumber ||
+				 info2->ii_KeyAttrNumbers[i] == InvalidAttrNumber)
 			return false;
+		else
+		{
+			if (maplen < info2->ii_KeyAttrNumbers[i])
+				elog(ERROR, "incorrect attribute map");
+
+			if (attmap[info2->ii_KeyAttrNumbers[i] - 1] !=
+				info1->ii_KeyAttrNumbers[i])
+				return false;
+		}
 
 		if (collations1[i] != collations2[i])
 			return false;

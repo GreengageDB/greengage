@@ -15,6 +15,13 @@ test__set_ps_display(void **state)
 	memset(ps_buffer, 0x7F, 64 * sizeof(char));
 	ps_buffer_fixed_size = 25;
 	ps_buffer_size = 32;
+	/*
+	 * set_ps_display() strstr()s the buffer, which relies on the prefix
+	 * area being NUL-terminated as it is in production (the process name
+	 * lives there).  Terminate at the write boundary; the first snprintf
+	 * overwrites it, so it cannot affect ps_buffer_cur_len.
+	 */
+	ps_buffer[ps_buffer_fixed_size] = '\0';
 	last_status_len = 0;
 	IsUnderPostmaster = true;
 
@@ -43,6 +50,7 @@ test__set_ps_display__real_act_prefix_size_overflow(void **state)
 	ps_buffer = (char *) malloc(ps_buffer_size * sizeof(char));
 	ps_buffer_fixed_size = 6;
 	memset(ps_buffer, 'x', ps_buffer_fixed_size * sizeof(char));
+	ps_buffer[ps_buffer_fixed_size] = '\0';	/* see note in test__set_ps_display */
 
 	IsUnderPostmaster = true;
 
@@ -74,6 +82,7 @@ test__set_ps_display__real_act_prefix_size(void **state)
 	ps_buffer = (char *) malloc(ps_buffer_size * sizeof(char));
 	ps_buffer_fixed_size = 6;
 	memset(ps_buffer, 'x', ps_buffer_fixed_size * sizeof(char));
+	ps_buffer[ps_buffer_fixed_size] = '\0';	/* see note in test__set_ps_display */
 
 	IsUnderPostmaster = true;
 

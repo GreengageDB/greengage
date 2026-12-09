@@ -86,6 +86,17 @@ static size_t CalculateVmemSizeFromUserSize(size_t user_size)
 }
 
 /*
+ * When the binary runs under AddressSanitizer, its realloc interceptor
+ * always allocates a fresh block for large blocks, so an in-place resize
+ * cannot be asserted.  The test objects themselves are not instrumented,
+ * so detect the runtime via its (weak) symbol instead of a macro.
+ */
+extern void *__asan_memcpy(void *dst, const void *src, size_t size)
+			__attribute__((weak));
+
+#define RUNNING_UNDER_ASAN	(&__asan_memcpy != NULL)
+
+/*
  * This method calculates a new size of a pointer given a ratio to the original size.
  * The returned size will be between the maximum requestable size and zero
  */
@@ -206,7 +217,8 @@ static void* ReallocateWithCheck(void* ptr, size_t requested_size)
 	}
 
 	void *realloc_ptr =	gp_realloc(ptr, requested_size);
-	assert_true(ptr == realloc_ptr || requested_size != orig_user_size);
+	if (!RUNNING_UNDER_ASAN)
+		assert_true(ptr == realloc_ptr || requested_size != orig_user_size);
 
 	assert_true(requested_size == UserPtr_GetUserPtrSize(realloc_ptr));
 

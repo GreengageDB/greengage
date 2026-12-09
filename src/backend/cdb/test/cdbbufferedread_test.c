@@ -12,7 +12,7 @@ test__BufferedReadInit__IsConsistent(void **state)
 {
 	BufferedRead *bufferedRead = palloc(sizeof(BufferedRead));
 	int32 memoryLen = 512; /* maxBufferLen + largeReadLen */
-	uint8 *memory = malloc(sizeof(memoryLen));
+	uint8 *memory = malloc(memoryLen);
 	char *relname = "test";
 	int32 maxBufferLen = 128;
 	int32 maxLargeReadLen = 128;
@@ -39,7 +39,7 @@ test__BufferedReadUseBeforeBuffer__IsNextReadLenZero(void **state)
 {
     BufferedRead *bufferedRead = palloc(sizeof(BufferedRead));
     int32 memoryLen = 512; /* maxBufferLen + largeReadLen */
-	uint8 *memory = malloc(sizeof(memoryLen));
+	uint8 *memory = malloc(memoryLen);
 	char *relname = "test";
 	int32 maxBufferLen = 128;
 	int32 maxLargeReadLen = 128;

@@ -183,17 +183,22 @@ terminate_process()
 static void
 test__CdbDispatchPlan_may_be_interrupted(void **state)
 {
-	PlannedStmt *plannedstmt = (PlannedStmt *) palloc(sizeof(PlannedStmt));
-	QueryDesc  *queryDesc = (QueryDesc *) palloc(sizeof(QueryDesc));
+	/*
+	 * Zero these: the dispatch code reads unset fields, and palloc() does
+	 * not guarantee zeroed memory (under ASan fresh malloc is filled with
+	 * 0xbe, which made the uninitialized list pointers crash).
+	 */
+	PlannedStmt *plannedstmt = (PlannedStmt *) palloc0(sizeof(PlannedStmt));
+	QueryDesc  *queryDesc = (QueryDesc *) palloc0(sizeof(QueryDesc));
 
 	queryDesc->plannedstmt = plannedstmt;
 	/* ddesc->secContext is filled in cdbdisp_buildPlanQueryParms() */
-	queryDesc->ddesc = (QueryDispatchDesc *) palloc(sizeof(QueryDispatchDesc));
+	queryDesc->ddesc = (QueryDispatchDesc *) palloc0(sizeof(QueryDispatchDesc));
 	/* source text is required for buildGpQueryString() */
 	queryDesc->sourceText = "select a from t1;";
 
 	/* slice table is needed to allocate gang */
-	SliceTable *table = (SliceTable *) palloc(sizeof(SliceTable));
+	SliceTable *table = (SliceTable *) palloc0(sizeof(SliceTable));
 	Slice	   *slice = makeNode(Slice);
 
 	slice->sliceIndex = 1;
