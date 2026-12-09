@@ -83,6 +83,8 @@ typedef struct MinipagePerColumnGroup
 	Minipage *minipage;
 	uint32 numMinipageEntries;
 	ItemPointerData tupleTid;
+	/* Keep a placeholder for uniqueness checks across minipage flushes. */
+	bool hasPlaceholder;
 	/* cached entry number from last call to find_minipage_entry() */
 	int cached_entry_no;
 } MinipagePerColumnGroup;

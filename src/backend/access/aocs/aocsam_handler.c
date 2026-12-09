@@ -925,12 +925,9 @@ aoco_index_unique_check(Relation rel,
 	/*
 	 * FIXME: for when we want CREATE UNIQUE INDEX CONCURRENTLY to work
 	 * Unique constraint violation checks with SNAPSHOT_SELF are currently
-	 * required to support CREATE UNIQUE INDEX CONCURRENTLY. Currently, the
-	 * sole placeholder row inserted at first insert might not be visible to
-	 * the snapshot, if it was already updated by its actual first row. So,
-	 * we would need to flush a placeholder row at the beginning of each new
-	 * in-memory minipage. Currently, CREATE INDEX CONCURRENTLY isn't
-	 * supported, so we assume such a check satisfies SNAPSHOT_SELF.
+	 * required to support CREATE UNIQUE INDEX CONCURRENTLY. Currently,
+	 * CREATE INDEX CONCURRENTLY isn't supported on AO tables, so we assume
+	 * such a check satisfies SNAPSHOT_SELF.
 	 */
 	if (snapshot->snapshot_type == SNAPSHOT_SELF)
 		return true;

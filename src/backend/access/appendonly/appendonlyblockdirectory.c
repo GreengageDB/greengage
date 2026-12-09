@@ -58,7 +58,8 @@ insert_new_entry(AppendOnlyBlockDirectory *blockDirectory,
 				 int columnGroupNo,
 				 int64 firstRowNum,
 				 int64 fileOffset,
-				 int64 rowCount);
+				 int64 rowCount,
+				 bool isPlaceholder);
 static void clear_minipage(MinipagePerColumnGroup *minipagePerColumnGroup);
 
 static int findFileSegInfo(AppendOnlyBlockDirectory *blockDirectory,
@@ -1249,7 +1250,7 @@ AppendOnlyBlockDirectory_InsertEntry(AppendOnlyBlockDirectory *blockDirectory,
 									 int64 rowCount)
 {
 	return insert_new_entry(blockDirectory, columnGroupNo, firstRowNum,
-							fileOffset, rowCount);
+							fileOffset, rowCount, false);
 }
 
 /*
@@ -1297,6 +1298,29 @@ AppendOnlyBlockDirectory_DeleteSegmentFile(AppendOnlyBlockDirectory *blockDirect
 }
 
 /*
+ * Write an open-ended entry for uniqueness checks, then remove it from the
+ * in-memory minipage so the next regular write replaces it with real entries.
+ */
+static void
+write_placeholder(AppendOnlyBlockDirectory *blockDirectory, int columnGroupNo,
+				  MinipagePerColumnGroup *minipageInfo, int64 firstRowNum,
+				  int64 fileOffset)
+{
+	MinipageEntry *entry;
+
+	Assert(!IsMinipageFull(minipageInfo));
+	entry = &minipageInfo->minipage->entry[minipageInfo->numMinipageEntries++];
+	entry->firstRowNum = firstRowNum;
+	entry->fileOffset = fileOffset;
+	entry->rowCount = AOTupleId_MaxRowNum;
+	write_minipage(blockDirectory, columnGroupNo, minipageInfo);
+	minipageInfo->numMinipageEntries--;
+
+	/* A later write in this command will update the placeholder tuple. */
+	CommandCounterIncrement();
+}
+
+/*
  * Helper method used to insert a new minipage entry in the block
  * directory relation.  Refer to AppendOnlyBlockDirectory_InsertEntry()
  * for more details.
@@ -1306,7 +1330,8 @@ AppendOnlyBlockDirectory_DeleteSegmentFile(AppendOnlyBlockDirectory *blockDirect
  * could mean a new block directory tuple is inserted OR an old tuple is updated.
  *
  * 2. "Inserts" the new entry in the current in-mem minipage -> just sets the
- * in-memory area with the supplied function args.
+ * in-memory area with the supplied function args. The initial placeholder
+ * uses the same rollover path when a previous command left a full minipage.
  *
  */
 static bool
@@ -1314,7 +1339,8 @@ insert_new_entry(AppendOnlyBlockDirectory *blockDirectory,
 				 int columnGroupNo,
 				 int64 firstRowNum,
 				 int64 fileOffset,
-				 int64 rowCount)
+				 int64 rowCount,
+				 bool isPlaceholder)
 {
 	MinipageEntry *entry = NULL;
 	MinipagePerColumnGroup *minipageInfo;
@@ -1340,7 +1366,21 @@ insert_new_entry(AppendOnlyBlockDirectory *blockDirectory,
 	{
 		write_minipage(blockDirectory, columnGroupNo, minipageInfo);
 		clear_minipage(minipageInfo);
+
+		/* Start a new catalog row for the next minipage's placeholder. */
+		if (minipageInfo->hasPlaceholder)
+			write_placeholder(blockDirectory, columnGroupNo, minipageInfo,
+							  firstRowNum, fileOffset);
+
 		SIMPLE_FAULT_INJECTOR("insert_new_entry_curr_minipage_full");
+	}
+
+	if (isPlaceholder)
+	{
+		write_placeholder(blockDirectory, columnGroupNo, minipageInfo,
+						  firstRowNum, fileOffset);
+		minipageInfo->hasPlaceholder = true;
+		return true;
 	}
 
 	/* Now insert the new entry */
@@ -1778,9 +1818,9 @@ clear_minipage(MinipagePerColumnGroup *minipagePerColumnGroup)
  * insert command's execution, we insert an entry with a placeholder
  * rowcount = AOTupleId_MaxRowNum into the current minipage and write it to the
  * relation (by reusing the machinery in write_minipage()). Such a row whose
- * last entry is a placeholder entry is called a placeholder row. This entry
- * will cover up to lastRowNum, whatever its value may be, for all such time
- * windows during the insert command.
+ * last entry is a placeholder entry is called a placeholder row. When this row is
+ * replaced by a full minipage, insert_new_entry() publishes another
+ * placeholder for the next minipage.
  *
  * Safety:
  * (1) The placeholder upper bound is not a concern as this row will be consulted
@@ -1799,35 +1839,15 @@ AppendOnlyBlockDirectory_InsertPlaceholder(AppendOnlyBlockDirectory *blockDirect
 									  int64 fileOffset,
 									  int columnGroupNo)
 {
-	MinipagePerColumnGroup *minipagePerColumnGroup;
-
 	Assert(firstRowNum > 0);
 	Assert(fileOffset >= 0);
 	Assert(RelationIsValid(blockDirectory->blkdirRel));
 	Assert(columnGroupNo >= 0 &&
 		columnGroupNo < blockDirectory->aoRel->rd_att->natts);
+	Assert(!blockDirectory->minipages[columnGroupNo].hasPlaceholder);
 
-	minipagePerColumnGroup = &blockDirectory->minipages[columnGroupNo];
-
-	/* insert placeholder entry with a max row count */
 	insert_new_entry(blockDirectory, columnGroupNo, firstRowNum, fileOffset,
-					 AOTupleId_MaxRowNum);
-	/* insert placeholder row containing placeholder entry */
-	write_minipage(blockDirectory, columnGroupNo, minipagePerColumnGroup);
-	/*
-	 * Delete the placeholder entry as it has no business being in memory.
-	 * Removing it from the current minipage will make rest of the processing
-	 * for the current command behave as if it never existed. The absence of
-	 * this entry will help effectively "update" it once it's replacement entry
-	 * is created in memory, in a subsequent call to insert_new_entry(),
-	 * followed by a write_minipage() which will make this "update" persistent.
-	 */
-	minipagePerColumnGroup->numMinipageEntries--;
-	/*
-	 * Increment the command counter, as we will be updating this temp row later
-	 * on in write_minipage().
-	 */
-	CommandCounterIncrement();
+					 AOTupleId_MaxRowNum, true);
 }
 
 void

@@ -6,6 +6,20 @@
 -- us to predict block directory entries without having to worry about the
 -- table's distribution.
 
+-- A small minipage makes each batch roll over several times.
+SET gp_blockdirectory_minipage_size = 1;
+CREATE TABLE unique_index_ao_row (a INT unique) USING ao_row
+    DISTRIBUTED REPLICATED;
+INSERT INTO unique_index_ao_row SELECT generate_series(1, 20000);
+-- The previous statement left a full minipage.
+INSERT INTO unique_index_ao_row VALUES (20001);
+-- The first copy of 50000 is in the current, unflushed minipage.
+INSERT INTO unique_index_ao_row
+    SELECT least(n, 50000) FROM generate_series(30001, 50001) AS n ORDER BY n;
+SELECT count(*) FROM unique_index_ao_row;
+DROP TABLE unique_index_ao_row;
+RESET gp_blockdirectory_minipage_size;
+
 -- Case 1: Conflict with committed transaction----------------------------------
 CREATE TABLE unique_index_ao_row (a INT unique) USING ao_row
     DISTRIBUTED REPLICATED;
@@ -186,11 +200,8 @@ DROP TABLE unique_index_ao_row;
 
 -- Case 8: Conflict with to-be-committed transaction - generalization of case 7
 -- where there are multiple minipages (and block directory rows) in play from
--- the same insert.
---
--- This justifies why 1 placeholder row is enough and we don't need to flush a
--- placeholder row every time we insert a block directory row (i.e. start a new
--- in-memory minipage) throughout the course of a single insert.
+-- the same insert. The other sessions must wait for the inserting transaction.
+-- The same-statement case above needs coverage to detect its own earlier row.
 --
 -- 1. Uncommitted Tx 1 has inserted (2048 * (161 * 2 + 1) + 3) = 661507 rows
 --    and is suspended, enough rows to fill 2 entire minipages (covers
@@ -199,7 +210,7 @@ DROP TABLE unique_index_ao_row;
 -- 3. Txs 5,6,7 inserts conflicting rows that map to the 2nd minipage and block.
 -- 4. Tx 8 inserts a conflicting row that maps to the 3rd minipage, which is
 --    currently only in-memory and it conflicts on the placeholder row and
---    blocks (showcases why 1 placeholder row is enough)
+--    blocks.
 -- 5. Tx 9 inserts a non-conflicting row for which there is no index entry and
 --    and is immediately successful (661510).
 -- 6. Now Tx 1 resumes and tries to insert 661510 and reports a unique
