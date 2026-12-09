@@ -20,6 +20,14 @@
  * sources on purpose, and the dynamic linker binds their globals to the
  * copies in the postgres binary; the default level aborts on loading it.
  *
+ * detect_stack_use_after_return=0 on AArch64 with GCC before 13.4 and 14.3:
+ * when it poisons the fake frame of a returning function with an inline
+ * memset not stored by pieces, as it does there for frames up to 1 kB, it
+ * leaves the frame marked in use (GCC commit 13d971601175, "asan: Fix missing
+ * FakeStack flag cleanup").  The fake stack fills after a few thousand calls;
+ * from then on every call scans it in vain and gets a real frame: no use
+ * after return is caught, and a query can run hundreds of times slower.
+ *
  * With ALLOCSET_MALLOC_EVERY_CHUNK (pg_config_manual.h), where every palloc
  * is a malloc of its own: quarantine_size_mb=16, from 256, so that a cluster
  * of many processes fits in memory, and malloc_context_size=15, from 30,
@@ -51,6 +59,11 @@ const char *
 __asan_default_options(void)
 {
 	return "detect_leaks=0:abort_on_error=1:detect_odr_violation=1"
+#if defined(__aarch64__) && !defined(__clang__) && \
+	(__GNUC__ < 13 || (__GNUC__ == 13 && __GNUC_MINOR__ < 4) || \
+	 (__GNUC__ == 14 && __GNUC_MINOR__ < 3))
+		":detect_stack_use_after_return=0"
+#endif
 #ifdef ALLOCSET_MALLOC_EVERY_CHUNK
 		":quarantine_size_mb=16:malloc_context_size=15"
 #endif
