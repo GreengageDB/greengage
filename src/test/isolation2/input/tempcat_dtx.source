@@ -101,9 +101,18 @@ select gp_inject_fault('before_xlog_xact_prepare', 'reset', dbid)
 
 -- A user-driven PREPARE TRANSACTION with tempcat state must be refused
 -- BEFORE anything is written: the prepared transaction must not survive
--- the error.  Utility mode is the only place user PREPARE reaches.
+-- the error.  User PREPARE only reaches utility mode, and only with the
+-- fault injector lifting the ban on it; the prepared transaction, if any,
+-- is visible on the segment alone.
 1: create temp table dtx_prep(a int) distributed by (a);
-!\retcode PGOPTIONS='-c gp_role=utility' psql -p 7000 -d isolation2test -v ON_ERROR_STOP=1 -c "set gp_enable_temp_memory_catalog = on" -c "create temp table p0(a int)" -c "begin" -c "prepare transaction 'tc_prep'" 2>&1;
+1: select gp_inject_fault('enable_prepare_transaction', 'skip', dbid) from gp_segment_configuration where content = 0 and role = 'p';
+0U: set gp_enable_temp_memory_catalog = on;
+0U: create temp table p0(a int);
+0U: begin;
+0U: prepare transaction 'tc_prep';
+0U: rollback;
+0U: select count(*) as prepared_left from pg_prepared_xacts where gid = 'tc_prep';
+0Uq:
+1: select gp_inject_fault('enable_prepare_transaction', 'reset', dbid) from gp_segment_configuration where content = 0 and role = 'p';
 
-1: select count(*) as prepared_left from pg_prepared_xacts where gid = 'tc_prep';
 1q:
