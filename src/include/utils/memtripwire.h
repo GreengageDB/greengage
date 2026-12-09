@@ -27,6 +27,8 @@
  *   carries the freed marker and trips the check above at the guilty call.
  * - lifetime attribution (mcxt.c): best-effort record of the last alloc
  *   and the last two frees per chunk, printed whenever a tripwire fires.
+ *   Disabled unless MEMTRIPWIRE_ATTRIBUTION is set, because the capture
+ *   costs a backtrace() on every palloc and pfree.
  *
  * Portions Copyright (c) 1996-2019, PostgreSQL Global Development Group
  * Portions Copyright (c) 2026, Greengage

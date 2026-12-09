@@ -68,6 +68,11 @@
  * hash; when a lookup misses past the probe limit an old entry is
  * overwritten, so the oldest chunks simply lose their history.
  *
+ * The capture is expensive -- a backtrace() on every palloc and pfree --
+ * so the table is only built when the postmaster environment sets
+ * MEMTRIPWIRE_ATTRIBUTION to anything but "0".  Without it the detection
+ * tripwires still fire, they just cannot name the guilty allocation.
+ *
  * Not thread-safe by design: the rx thread never pallocs, and every reader
  * of the table runs on the main thread on the way to a PANIC.
  */
@@ -149,10 +154,30 @@ memtripwire_lookup_or_insert(void *key)
 	return e;
 }
 
+/*
+ * Attribution is opt-in: reading the switch once from the postmaster
+ * environment, inherited by every backend, keeps the per-palloc cost of
+ * the recording down to a cached-flag test.
+ */
+static bool
+memtripwire_attribution_wanted(void)
+{
+	static int	want = -1;		/* -1 = not read from the environment yet */
+
+	if (want < 0)
+	{
+		const char *env = getenv("MEMTRIPWIRE_ATTRIBUTION");
+
+		want = (env != NULL && strcmp(env, "0") != 0);
+	}
+
+	return want;
+}
+
 static void
 memtripwire_ensure_table(void)
 {
-	if (memTripwireTable == NULL)
+	if (memTripwireTable == NULL && memtripwire_attribution_wanted())
 	{
 		memTripwireTable = (MemTripwireEvent *)
 			gp_malloc(sizeof(MemTripwireEvent) * MEMTRIPWIRE_TABLE_SLOTS);
@@ -209,7 +234,19 @@ memtripwire_attribution(void *pointer)
 
 	buf[0] = '\0';
 
-	if (memTripwireTable == NULL || memTripwireInDump)
+	if (memTripwireTable == NULL)
+	{
+		/*
+		 * ensure_table builds the table only when attribution is wanted;
+		 * say so rather than leaving the PANIC detail silently empty.
+		 */
+		if (!memtripwire_attribution_wanted())
+			return "lifetime attribution is disabled (set MEMTRIPWIRE_ATTRIBUTION "
+				"in the postmaster environment to record it)";
+		return buf;
+	}
+
+	if (memTripwireInDump)
 		return buf;
 
 	memTripwireInDump = true;
