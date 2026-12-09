@@ -2782,11 +2782,11 @@ agg_fill_hash_table(AggState *aggstate)
 }
 
 /*
- * Clear the buckets for the next spill batch. If a table grew, reset the
- * shared bucket context once and rebuild every table at its initial size.
+ * Clear the buckets for the next spill batch. Keep grown tables when there
+ * is room for the batch's groups, so replay can reuse their capacity.
  */
 static void
-hashagg_reset_buckets(AggState *aggstate)
+hashagg_reset_buckets(AggState *aggstate, const HashAggBatch *batch)
 {
 	MemoryContext bucketcxt = NULL;
 
@@ -2796,6 +2796,24 @@ hashagg_reset_buckets(AggState *aggstate)
 
 		if (TupleHashTableHasGrown(hashtable))
 		{
+			double		ngroups = Max(1.0, Min(batch->input_card, batch->input_tuples));
+			double		group_mem;
+			Size		meta_mem;
+			Size		hashkey_mem;
+
+			/*
+			 * Account for buckets across all grouping sets in meta_mem. Use
+			 * the non-bucket part of the entry estimate for new groups and
+			 * leave room for the group context's retained block.
+			 */
+			meta_mem = MemoryContextMemAllocated(aggstate->hash_metacxt, true);
+			hashkey_mem = MemoryContextMemAllocated(aggstate->hashcontext->ecxt_per_tuple_memory,
+															   true);
+			group_mem = ngroups * (aggstate->hashentrysize - sizeof(TupleHashEntryData));
+
+			if (meta_mem + hashkey_mem + group_mem <= aggstate->hash_mem_limit)
+				break;
+
 			bucketcxt = hashtable->hashtab->ctx;
 			MemoryContextReset(bucketcxt);
 			break;
@@ -2856,7 +2874,7 @@ agg_refill_hash_table(AggState *aggstate)
 
 	/* Release the previous groups. */
 	ReScanExprContext(aggstate->hashcontext);
-	hashagg_reset_buckets(aggstate);
+	hashagg_reset_buckets(aggstate, batch);
 
 	aggstate->hash_ngroups_current = 0;
 
