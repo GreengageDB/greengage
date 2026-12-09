@@ -132,6 +132,10 @@ typedef struct
 	int			current;		/* next array index to read */
 	int			file;			/* temp file# */
 	off_t		offset;			/* byte offset in file */
+
+	/* Private buffer for a ShareInputScan reader. */
+	MinimalTuple tuple_buffer;
+	Size		tuple_buffer_capacity;
 } TSReadPointer;
 
 typedef enum
@@ -372,6 +376,7 @@ static unsigned int getlen(Tuplestorestate *state, bool eofOK);
 static void *copytup_heap(Tuplestorestate *state, void *tup);
 static void writetup_heap(Tuplestorestate *state, void *tup);
 static void *readtup_heap(Tuplestorestate *state, unsigned int len);
+static void readtup_heap_data(Tuplestorestate *state, unsigned int len, MinimalTuple tuple);
 static SharedFileSet *attach_shareinput_fileset(dsm_handle handle);
 static SharedFileSet *create_shareinput_fileset(dsm_handle *handle_out);
 
@@ -430,6 +435,8 @@ tuplestore_begin_common(int eflags, bool interXact, int maxKBytes)
 	state->readptrs[0].eflags = eflags;
 	state->readptrs[0].eof_reached = false;
 	state->readptrs[0].current = 0;
+	state->readptrs[0].tuple_buffer = NULL;
+	state->readptrs[0].tuple_buffer_capacity = 0;
 
 	return state;
 }
@@ -541,6 +548,8 @@ tuplestore_alloc_read_pointer(Tuplestorestate *state, int eflags)
 	/* And set it up */
 	state->readptrs[state->readptrcount] = state->readptrs[0];
 	state->readptrs[state->readptrcount].eflags = eflags;
+	state->readptrs[state->readptrcount].tuple_buffer = NULL;
+	state->readptrs[state->readptrcount].tuple_buffer_capacity = 0;
 
 	state->eflags |= eflags;
 
@@ -739,6 +748,9 @@ tuplestore_cleanup(Tuplestorestate *state, bool should_abort)
 			pfree(state->memtuples[i]);
 		pfree(state->memtuples);
 	}
+	for (i = 0; i < state->readptrcount; i++)
+		if (state->readptrs[i].tuple_buffer)
+			pfree(state->readptrs[i].tuple_buffer);
 	pfree(state->readptrs);
 	pfree(state);
 }
@@ -1185,6 +1197,74 @@ tuplestore_puttuple_common(Tuplestorestate *state, void *tuple)
 	}
 }
 
+/* Clear the destination before reusing or resizing its borrowed tuple. */
+static MinimalTuple
+readtup_reuse_buffer(Tuplestorestate *state, TupleTableSlot *slot, Size tuplen)
+{
+	TSReadPointer *readptr = &state->readptrs[state->activeptr];
+
+	Assert(tuplen <= BLCKSZ);
+	ExecClearTuple(slot);
+	if (tuplen > readptr->tuple_buffer_capacity)
+	{
+		Size		capacity = Min(BLCKSZ, Max(tuplen, 2 * readptr->tuple_buffer_capacity));
+
+		if (readptr->tuple_buffer)
+			readptr->tuple_buffer = repalloc(readptr->tuple_buffer, capacity);
+		else
+			readptr->tuple_buffer = MemoryContextAlloc(state->context, capacity);
+		readptr->tuple_buffer_capacity = capacity;
+	}
+
+	return readptr->tuple_buffer;
+}
+
+/* Read a disk tuple, optionally reusing the active read pointer's buffer. */
+static void *
+readtup_for_slot(Tuplestorestate *state, unsigned int len,
+				 TupleTableSlot *reuse_slot, bool *should_free)
+{
+	Size		tuplen = len - sizeof(len) + MINIMAL_TUPLE_DATA_OFFSET;
+	MinimalTuple tuple;
+
+	/* Keep at most one block of scratch space per reader. */
+	if (reuse_slot == NULL || tuplen > BLCKSZ)
+	{
+		*should_free = true;
+		return READTUP(state, len);
+	}
+
+	tuple = readtup_reuse_buffer(state, reuse_slot, tuplen);
+	readtup_heap_data(state, len, tuple);
+	*should_free = false;
+	return tuple;
+}
+
+/* Try to read the length, tuple body and optional footer in one operation. */
+static MinimalTuple
+readtup_buffered(Tuplestorestate *state, TupleTableSlot *slot)
+{
+	unsigned int len;
+	size_t		trailer_size = state->backward ? sizeof(len) : 0;
+	size_t		max_record_len = BLCKSZ - MINIMAL_TUPLE_DATA_OFFSET + sizeof(len);
+	const void *body;
+	Size		bodylen;
+	Size		tuplen;
+	MinimalTuple tuple;
+
+	body = BufFileReadTuplestoreRecordFromBuffer(state->myfile, trailer_size,
+												 max_record_len, &len);
+	if (body == NULL)
+		return NULL;
+
+	bodylen = len - sizeof(len);
+	tuplen = bodylen + MINIMAL_TUPLE_DATA_OFFSET;
+	tuple = readtup_reuse_buffer(state, slot, tuplen);
+	tuple->t_len = tuplen;
+	memcpy((char *) tuple + MINIMAL_TUPLE_DATA_OFFSET, body, bodylen);
+	return tuple;
+}
+
 /*
  * Fetch the next tuple in either forward or back direction.
  * Returns NULL if no more tuples.  If should_free is set, the
@@ -1195,7 +1275,7 @@ tuplestore_puttuple_common(Tuplestorestate *state, void *tuple)
  */
 static void *
 tuplestore_gettuple(Tuplestorestate *state, bool forward,
-					bool *should_free)
+					bool *should_free, TupleTableSlot *reuse_slot)
 {
 	TSReadPointer *readptr = &state->readptrs[state->activeptr];
 	unsigned int tuplen;
@@ -1269,12 +1349,21 @@ tuplestore_gettuple(Tuplestorestate *state, bool forward,
 			fallthru;
 
 		case TSS_READFILE:
-			*should_free = true;
 			if (forward)
 			{
+				if (reuse_slot != NULL)
+				{
+					tup = readtup_buffered(state, reuse_slot);
+					if (tup != NULL)
+					{
+						*should_free = false;
+						return tup;
+					}
+				}
+
 				if ((tuplen = getlen(state, true)) != 0)
 				{
-					tup = READTUP(state, tuplen);
+					tup = readtup_for_slot(state, tuplen, reuse_slot, should_free);
 
 					/* CDB XXX XXX XXX XXX */
 					/* MPP-1347: EXPLAIN ANALYZE shows runaway memory usage.
@@ -1285,7 +1374,8 @@ tuplestore_gettuple(Tuplestorestate *state, bool forward,
 					 * heap for actual memory usage than use this
 					 * homemade accounting.
 					 */
-					FREEMEM(state, GetMemoryChunkSpace(tup));
+					if (*should_free)
+						FREEMEM(state, GetMemoryChunkSpace(tup));
 					/* CDB XXX XXX XXX XXX */
 					return tup;
 				}
@@ -1358,8 +1448,7 @@ tuplestore_gettuple(Tuplestorestate *state, bool forward,
 				ereport(ERROR,
 						(errcode_for_file_access(),
 						 errmsg("could not seek in tuplestore temporary file")));
-			tup = READTUP(state, tuplen);
-			return tup;
+			return readtup_for_slot(state, tuplen, reuse_slot, should_free);
 
 		default:
 			elog(ERROR, "invalid tuplestore state");
@@ -1380,14 +1469,15 @@ tuplestore_gettuple(Tuplestorestate *state, bool forward,
  * efficient but the slot contents may be corrupted if additional writes to
  * the tuplestore occur.  (If using tuplestore_trim, see comments therein.)
  */
-bool
-tuplestore_gettupleslot(Tuplestorestate *state, bool forward,
-						bool copy, TupleTableSlot *slot)
+static bool
+tuplestore_gettupleslot_internal(Tuplestorestate *state, bool forward,
+								bool copy, TupleTableSlot *slot, bool reuse)
 {
 	MinimalTuple tuple;
 	bool		should_free;
 
-	tuple = (MinimalTuple) tuplestore_gettuple(state, forward, &should_free);
+	tuple = (MinimalTuple) tuplestore_gettuple(state, forward, &should_free,
+											  reuse ? slot : NULL);
 
 	if (tuple)
 	{
@@ -1406,6 +1496,25 @@ tuplestore_gettupleslot(Tuplestorestate *state, bool forward,
 	}
 }
 
+bool
+tuplestore_gettupleslot(Tuplestorestate *state, bool forward,
+						bool copy, TupleTableSlot *slot)
+{
+	return tuplestore_gettupleslot_internal(state, forward, copy, slot, false);
+}
+
+/*
+ * ShareInputScan uses a dedicated result slot for each read pointer. The
+ * slot may borrow the pointer's buffer until the next fetch on that pointer.
+ */
+bool
+tuplestore_gettupleslot_shareinput(Tuplestorestate *state, bool forward,
+								  TupleTableSlot *slot)
+{
+	return tuplestore_gettupleslot_internal(state, forward, false, slot,
+										   state->share_status == TSHARE_READER);
+}
+
 /*
  * tuplestore_advance - exported function to adjust position without fetching
  *
@@ -1418,7 +1527,7 @@ tuplestore_advance(Tuplestorestate *state, bool forward)
 	void	   *tuple;
 	bool		should_free;
 
-	tuple = tuplestore_gettuple(state, forward, &should_free);
+	tuple = tuplestore_gettuple(state, forward, &should_free, NULL);
 
 	if (tuple)
 	{
@@ -1489,7 +1598,7 @@ tuplestore_skiptuples(Tuplestorestate *state, int64 ntuples, bool forward)
 				void	   *tuple;
 				bool		should_free;
 
-				tuple = tuplestore_gettuple(state, forward, &should_free);
+				tuple = tuplestore_gettuple(state, forward, &should_free, NULL);
 
 				if (tuple == NULL)
 					return false;
@@ -1576,6 +1685,9 @@ tuplestore_copy_read_pointer(Tuplestorestate *state,
 {
 	TSReadPointer *sptr = &state->readptrs[srcptr];
 	TSReadPointer *dptr = &state->readptrs[destptr];
+	bool		eflags_changed;
+	MinimalTuple tuple_buffer;
+	Size		tuple_buffer_capacity;
 
 	Assert(srcptr >= 0 && srcptr < state->readptrcount);
 	Assert(destptr >= 0 && destptr < state->readptrcount);
@@ -1584,20 +1696,24 @@ tuplestore_copy_read_pointer(Tuplestorestate *state,
 	if (srcptr == destptr)
 		return;
 
-	if (dptr->eflags != sptr->eflags)
+	eflags_changed = dptr->eflags != sptr->eflags;
+	tuple_buffer = dptr->tuple_buffer;
+	tuple_buffer_capacity = dptr->tuple_buffer_capacity;
+	*dptr = *sptr;
+	dptr->tuple_buffer = tuple_buffer;
+	dptr->tuple_buffer_capacity = tuple_buffer_capacity;
+
+	if (eflags_changed)
 	{
-		/* Possible change of overall eflags, so copy and then recompute */
+		/* Recompute overall eflags. */
 		int			eflags;
 		int			i;
 
-		*dptr = *sptr;
 		eflags = state->readptrs[0].eflags;
 		for (i = 1; i < state->readptrcount; i++)
 			eflags |= state->readptrs[i].eflags;
 		state->eflags = eflags;
 	}
-	else
-		*dptr = *sptr;
 
 	switch (state->status)
 	{
@@ -1839,12 +1955,40 @@ readtup_heap(Tuplestorestate *state, unsigned int len)
 	unsigned int tupbodylen = len - sizeof(int);
 	unsigned int tuplen = tupbodylen + MINIMAL_TUPLE_DATA_OFFSET;
 	MinimalTuple tuple = (MinimalTuple) palloc(tuplen);
-	char	   *tupbody = (char *) tuple + MINIMAL_TUPLE_DATA_OFFSET;
-	size_t		nread;
 
 	USEMEM(state, GetMemoryChunkSpace(tuple));
+	readtup_heap_data(state, len, tuple);
+	return (void *) tuple;
+}
+
+/* Read tuple bytes into storage supplied by either allocation policy. */
+static void
+readtup_heap_data(Tuplestorestate *state, unsigned int len, MinimalTuple tuple)
+{
+	unsigned int tupbodylen = len - sizeof(int);
+	char	   *tupbody = (char *) tuple + MINIMAL_TUPLE_DATA_OFFSET;
+	void	   *buffer;
+	size_t		readlen = tupbodylen;
+	size_t		nread;
+
+	tuple->t_len = tupbodylen + MINIMAL_TUPLE_DATA_OFFSET;
+
+	/*
+	 * Usually the tuple body and trailing length word are already buffered.
+	 * Consume both together, copying only the body into the allocated tuple.
+	 * Keep the normal reads for tuples that cross a buffer boundary, and for
+	 * compressed files, where BufFileReadFromBuffer cannot supply the data.
+	 */
+	if (state->backward)
+		readlen += sizeof(unsigned int);
+	buffer = BufFileReadFromBuffer(state->myfile, readlen);
+	if (buffer != NULL)
+	{
+		memcpy(tupbody, buffer, tupbodylen);
+		return;
+	}
+
 	/* read in the tuple proper */
-	tuple->t_len = tuplen;
 	nread = BufFileRead(state->myfile, (void *) tupbody, tupbodylen);
 	if (nread != (size_t) tupbodylen)
 		ereport(ERROR,
@@ -1853,14 +1997,15 @@ readtup_heap(Tuplestorestate *state, unsigned int len)
 						nread, (size_t) tupbodylen)));
 	if (state->backward)		/* need trailing length word? */
 	{
-		nread = BufFileRead(state->myfile, (void *) &tuplen, sizeof(tuplen));
-		if (nread != sizeof(tuplen))
+		unsigned int trailinglen;
+
+		nread = BufFileRead(state->myfile, (void *) &trailinglen, sizeof(trailinglen));
+		if (nread != sizeof(trailinglen))
 			ereport(ERROR,
 					(errcode_for_file_access(),
 					 errmsg("could not read from tuplestore temporary file: read only %zu of %zu bytes",
-							nread, sizeof(tuplen))));
+							nread, sizeof(trailinglen))));
 	}
-	return (void *) tuple;
 }
 
 /*

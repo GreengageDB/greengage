@@ -758,6 +758,15 @@ def impl(context, num):
 def impl(context):
     run_gpmovemirrors(context)
 
+@when("the user runs gpmovemirrors with '-d' option")
+def run_gpmovemirrors_with_d_option(context):
+    cdd = get_coordinatordatadir()
+    del os.environ['COORDINATOR_DATA_DIRECTORY']
+    try:
+        option = '-d %s' % cdd
+        run_gpmovemirrors(context, option)
+    finally:
+        os.environ['COORDINATOR_DATA_DIRECTORY'] = cdd
 
 @when('the user runs gpmovemirrors with additional args "{extra_args}"')
 def run_gpmovemirrors(context, extra_args=''):
