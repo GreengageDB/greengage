@@ -231,7 +231,7 @@ BuildTupleHashTableWithBucketContext(PlanState *parent,
 
 	storage->initial_nelements = nbuckets;
 	hashtable->hashtab = tuplehash_create(bucketcxt, storage->initial_nelements,
-										 hashtable);
+										  hashtable);
 	storage->initial_size = hashtable->hashtab->size;
 
 	/*
@@ -274,16 +274,16 @@ BuildTupleHashTableWithBucketContext(PlanState *parent,
 
 TupleHashTable
 BuildTupleHashTableExt(PlanState *parent,
-						   TupleDesc inputDesc,
-						   int numCols, AttrNumber *keyColIdx,
-						   const Oid *eqfuncoids,
-						   FmgrInfo *hashfunctions,
-						   Oid *collations,
-						   long nbuckets, Size additionalsize,
-						   MemoryContext metacxt,
-						   MemoryContext tablecxt,
-						   MemoryContext tempcxt,
-						   bool use_variable_hash_iv)
+					   TupleDesc inputDesc,
+					   int numCols, AttrNumber *keyColIdx,
+					   const Oid *eqfuncoids,
+					   FmgrInfo *hashfunctions,
+					   Oid *collations,
+					   long nbuckets, Size additionalsize,
+					   MemoryContext metacxt,
+					   MemoryContext tablecxt,
+					   MemoryContext tempcxt,
+					   bool use_variable_hash_iv)
 {
 	return BuildTupleHashTableWithBucketContext(parent, inputDesc, numCols,
 												keyColIdx, eqfuncoids,

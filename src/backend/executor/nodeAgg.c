@@ -1550,8 +1550,9 @@ build_hash_tables(AggState *aggstate)
 
 		if (bucketcxt == NULL)
 			bucketcxt = AllocSetContextCreate(aggstate->hash_metacxt,
-											 "HashAgg buckets",
-											 ALLOCSET_START_SMALL_SIZES);
+
+											  "HashAgg buckets",
+											  ALLOCSET_START_SMALL_SIZES);
 		build_hash_table(aggstate, setno, nbuckets, bucketcxt);
 
 		/* initialize some statistic info of hash table */
