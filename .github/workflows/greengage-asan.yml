@@ -9,6 +9,10 @@ on:
         description: 'Arguments to make in the source tree'
         default: "-k PGOPTIONS='-c optimizer=on' installcheck"
         type: string
+      every_chunk:
+        description: 'A malloc() block for each palloc chunk (ALLOCSET_MALLOC_EVERY_CHUNK); test differences do not fail the run'
+        type: boolean
+        default: false
 
 jobs:
   # Builds its own image with --enable-asan and fails on any AddressSanitizer
@@ -23,6 +27,7 @@ jobs:
       IMAGE: ggdb7_ubuntu24.04_asan:${{ github.sha }}
       LOG_NAME: asan_ggdb7_ubuntu24.04
       MAKE_TEST_COMMAND: ${{ inputs.make_test_command }}
+      EVERY_CHUNK: ${{ inputs.every_chunk }}
     steps:
       - name: Maximize disk space
         uses: greengagedb/greengage-ci/.github/actions/maximize-disk-space@v24
@@ -45,7 +50,7 @@ jobs:
           docker build \
             --build-arg OS_VERSION=24.04 \
             --build-arg SKIP_UNITTESTS=1 \
-            --build-arg CONFIGURE_FLAGS="--enable-debug-extensions --with-gssapi --enable-cassert --enable-debug --enable-depend --enable-asan" \
+            --build-arg CONFIGURE_FLAGS="--enable-debug-extensions --with-gssapi --enable-cassert --enable-debug --enable-depend --enable-asan${{ inputs.every_chunk && ' CPPFLAGS=-DALLOCSET_MALLOC_EVERY_CHUNK' || '' }}" \
             --tag "$IMAGE" \
             -f ci/Dockerfile.ubuntu \
             .
@@ -56,11 +61,33 @@ jobs:
             -v /mnt/logs:/logs \
             -e TEST_OS=ubuntu \
             -e MAKE_TEST_COMMAND \
+            -e EVERY_CHUNK \
             --sysctl 'kernel.sem=500 1024000 200 4096' \
             "$IMAGE" \
             /bin/bash -c '
-              bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
-              rc=$?
+              bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash 2>&1 |
+                tee /tmp/ic.log
+              rc=${PIPESTATUS[0]}
+              # A block for each chunk changes what code that counts its
+              # memory decides, so tests differ without a bug.  The run fails
+              # on a report (checked below), a failed assertion, a segment
+              # down between test groups or no tests at all; other crashes
+              # look like the panics and segfaults tests inject.
+              if [ "$EVERY_CHUNK" = true ]; then
+                if grep -q "Cluster validation failed" /tmp/ic.log; then
+                  echo "::error::a segment went down"
+                  rc=1
+                elif [ -z "$(find /home/gpadmin/gpdb_src -name regression.out)" ]; then
+                  echo "::error::no tests ran"
+                  rc=1
+                elif grep -rIlE "FailedAssertion|BadArgument|BadState" \
+                       /home/gpadmin/gpdb_src/gpAux/gpdemo/datadirs 2>/dev/null; then
+                  echo "::error::a failed assertion"
+                  rc=1
+                else
+                  rc=0
+                fi
+              fi
               # Reports go to stderr: server logs, gpinitsystem logs, test output
               dirs="/home/gpadmin/gpAdminLogs
                     /home/gpadmin/gpdb_src/gpAux/gpdemo/datadirs

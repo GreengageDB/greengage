@@ -287,6 +287,21 @@
 #endif
 
 /*
+ * Define this to give every chunk of an AllocSet a malloc() block of its
+ * own, as if it were larger than the context's chunk limit.  pfree(), a
+ * repalloc() that moves the chunk and the reset of its context return the
+ * block with free(), which AddressSanitizer keeps in its quarantine, so a
+ * use of the chunk is reported even after palloc() has handed out the
+ * memory again, which the poisoning of free chunks cannot see.  It is slow
+ * and costs much memory: a block header and ASan's redzones for every
+ * chunk, and the quarantine of every process.  Code that decides by the
+ * memory a context allocated, such as a hash aggregate about to spill,
+ * decides differently than in a normal build.  Set it by
+ * CPPFLAGS=-DALLOCSET_MALLOC_EVERY_CHUNK in a build with --enable-asan.
+ */
+/* #define ALLOCSET_MALLOC_EVERY_CHUNK */
+
+/*
  * Define this to cause palloc()'d memory to be filled with random data, to
  * facilitate catching code that depends on the contents of uninitialized
  * memory.  Caution: this is horrendously expensive.

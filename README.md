@@ -210,6 +210,18 @@ To get one file per process instead, export
 applies to processes that inherit the variable. Instrumented servers start
 slower, so `export PGCTLTIMEOUT=300` helps `pg_ctl`.
 
+ASan sees a palloc chunk only while it is free and not yet handed out
+again: `palloc()` of the same size takes the freed chunk back, and a read
+through a stale pointer then goes unreported. To catch those too, add
+`CPPFLAGS=-DALLOCSET_MALLOC_EVERY_CHUNK` to the configure flags (with
+`gpAux`, to `CONFIGURE_FLAGS`). Every chunk of an AllocSet then is a
+`malloc()` block of its own, which `pfree()` frees into ASan's quarantine.
+The executables' built-in options add `quarantine_size_mb=16` and
+`malloc_context_size=15` to bound the memory this takes. Code that decides
+by the memory it has allocated, such as a hash aggregate before it spills,
+decides differently, so some regression tests differ without a bug: judge
+such a run by its ASan reports and failed assertions.
+
 ### Building GPDB client tools on Windows
 
 See [Building GPDB client tools on Windows](README.Windows.md) for details.
