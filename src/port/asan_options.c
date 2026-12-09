@@ -20,6 +20,12 @@
  * sources on purpose, and the dynamic linker binds their globals to the
  * copies in the postgres binary; the default level aborts on loading it.
  *
+ * With ALLOCSET_MALLOC_EVERY_CHUNK (pg_config_manual.h), where every palloc
+ * is a malloc of its own: quarantine_size_mb=16, from 256, so that a cluster
+ * of many processes fits in memory, and malloc_context_size=15, from 30,
+ * which leaves about ten frames past the allocator's own and unwinds and
+ * keeps less for each palloc.
+ *
  * configure passes -Wl,-u,pg_asan_options_anchor for executables when
  * --enable-asan is given, which pulls this file out of libpgport.  It cannot
  * name __asan_default_options itself: the sanitizer runtime comes first on
@@ -44,5 +50,9 @@ int			pg_asan_options_anchor;
 const char *
 __asan_default_options(void)
 {
-	return "detect_leaks=0:abort_on_error=1:detect_odr_violation=1";
+	return "detect_leaks=0:abort_on_error=1:detect_odr_violation=1"
+#ifdef ALLOCSET_MALLOC_EVERY_CHUNK
+		":quarantine_size_mb=16:malloc_context_size=15"
+#endif
+		;
 }
