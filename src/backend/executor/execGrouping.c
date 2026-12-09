@@ -355,7 +355,7 @@ RebuildTupleHashTableBuckets(TupleHashTable hashtable, MemoryContext bucketcxt)
 	Assert(MemoryContextGetParent(bucketcxt) == GetMemoryChunkContext(storage));
 
 	hashtable->hashtab = tuplehash_create(bucketcxt, storage->initial_nelements,
-										 hashtable);
+										  hashtable);
 	Assert(hashtable->hashtab->size == storage->initial_size);
 }
 
