@@ -316,3 +316,31 @@ select :num_temp_files_before >= :num_temp_files_after;
 drop table sisc;
 drop table sisc2;
 drop function get_temp_file_num();
+
+-- Exercise the cross-slice reader with growing tuple sizes and tuples larger
+-- than one block. Build the payload in the CTE so wide values reach the
+-- workfile inline.
+BEGIN;
+SET LOCAL optimizer_cte_inlining = off;
+SET LOCAL gp_cte_sharing = on;
+CREATE TABLE shared_scan_read_input (i int) DISTRIBUTED BY (i);
+INSERT INTO shared_scan_read_input SELECT generate_series(1, 2048);
+ANALYZE shared_scan_read_input;
+
+WITH shared_rows AS MATERIALIZED (
+    SELECT repeat(chr(97 + i % 26),
+                  CASE WHEN i % 127 = 0 THEN 36000
+                       WHEN i <= 1024 THEN i % 97 + 1
+                       ELSE i % 997 + 501 END) AS payload
+    FROM shared_scan_read_input
+)
+SELECT 1 AS reader, count(*), sum(length(payload)),
+       sum(length(payload)::bigint * ascii(payload)) AS checksum
+FROM shared_rows
+UNION ALL
+SELECT 2 AS reader, count(*), sum(length(payload)),
+       sum(length(payload)::bigint * ascii(payload)) AS checksum
+FROM shared_rows
+ORDER BY reader;
+
+ROLLBACK;
