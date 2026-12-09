@@ -190,22 +190,37 @@ LINE 1: insert into dtx_al values (100, 100);
 
 -- A user-driven PREPARE TRANSACTION with tempcat state must be refused
 -- BEFORE anything is written: the prepared transaction must not survive
--- the error.  Utility mode is the only place user PREPARE reaches.
+-- the error.  User PREPARE only reaches utility mode, and only with the
+-- fault injector lifting the ban on it; the prepared transaction, if any,
+-- is visible on the segment alone.
 1: create temp table dtx_prep(a int) distributed by (a);
 CREATE TABLE
-!\retcode PGOPTIONS='-c gp_role=utility' psql -p 7000 -d isolation2test -v ON_ERROR_STOP=1 -c "set gp_enable_temp_memory_catalog = on" -c "create temp table p0(a int)" -c "begin" -c "prepare transaction 'tc_prep'" 2>&1;
--- start_ignore
+1: select gp_inject_fault('enable_prepare_transaction', 'skip', dbid) from gp_segment_configuration where content = 0 and role = 'p';
+ gp_inject_fault 
+-----------------
+ Success:        
+(1 row)
+0U: set gp_enable_temp_memory_catalog = on;
 SET
+0U: create temp table p0(a int);
 CREATE TABLE
+0U: begin;
 BEGIN
-ERROR:  PREPARE TRANSACTION is not supported in utility mode
-
--- end_ignore
-(exited with code 1)
-
-1: select count(*) as prepared_left from pg_prepared_xacts where gid = 'tc_prep';
+0U: prepare transaction 'tc_prep';
+ERROR:  cannot PREPARE a transaction that has used the in-memory temporary catalog
+HINT:  Commit or roll back this transaction before PREPARE, or disable gp_enable_temp_memory_catalog.
+0U: rollback;
+ROLLBACK
+0U: select count(*) as prepared_left from pg_prepared_xacts where gid = 'tc_prep';
  prepared_left 
 ---------------
  0             
 (1 row)
+0Uq: ... <quitting>
+1: select gp_inject_fault('enable_prepare_transaction', 'reset', dbid) from gp_segment_configuration where content = 0 and role = 'p';
+ gp_inject_fault 
+-----------------
+ Success:        
+(1 row)
+
 1q: ... <quitting>
