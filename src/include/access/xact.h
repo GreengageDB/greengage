@@ -374,14 +374,10 @@ typedef struct xl_xact_prepare
 	int32		nsubxacts;		/* number of following subxact XIDs */
 	int32		ncommitrels;	/* number of delete-on-commit rels */
 	int32		nabortrels;		/* number of delete-on-abort rels */
-<<<<<<< HEAD
-	int32		ncommitdbs;		/* number of delete-on-commit dbs */
-	int32		nabortdbs;		/* number of delete-on-abort dbs */
-||||||| c4cc2850f4d
-=======
 	int32		ncommitstats;	/* number of stats to drop on commit */
 	int32		nabortstats;	/* number of stats to drop on abort */
->>>>>>> 2c7ea57e56c
+	int32		ncommitdbs;		/* number of delete-on-commit dbs */
+	int32		nabortdbs;		/* number of delete-on-abort dbs */
 	int32		ninvalmsgs;		/* number of cache invalidation messages */
 	bool		initfileinval;	/* does relcache init file need invalidation? */
 	Oid			tablespace_oid_to_delete_on_abort;
@@ -424,15 +420,11 @@ typedef struct xl_xact_parsed_commit
 	TransactionId twophase_xid; /* only for 2PC */
 	char		twophase_gid[GIDSIZE];	/* only for 2PC */
 	int			nabortrels;		/* only for 2PC */
-<<<<<<< HEAD
 	RelFileNodePendingDelete *abortnodes;	/* only for 2PC */
-||||||| c4cc2850f4d
-	RelFileNode *abortnodes;	/* only for 2PC */
-=======
-	RelFileNode *abortnodes;	/* only for 2PC */
 	int			nabortstats;		/* only for 2PC */
 	xl_xact_stats_item *abortstats; /* only for 2PC */
->>>>>>> 2c7ea57e56c
+	int			nabortdbs;		/* only for 2PC */
+	DbDirNode  *abortdbs;		/* only for 2PC */
 
 	XLogRecPtr	origin_lsn;
 	TimestampTz origin_timestamp;
@@ -587,16 +579,10 @@ extern XLogRecPtr XactLogCommitRecord(TimestampTz commit_time,
 extern XLogRecPtr XactLogAbortRecord(TimestampTz abort_time,
 									 Oid tablespace_oid_to_abort,
 									 int nsubxacts, TransactionId *subxacts,
-<<<<<<< HEAD
 									 int nrels, RelFileNodePendingDelete *rels,
-									 int ndeldbs, DbDirNode *deldbs,
-||||||| c4cc2850f4d
-									 int nrels, RelFileNode *rels,
-=======
-									 int nrels, RelFileNode *rels,
 									 int nstats,
 									 xl_xact_stats_item *stats,
->>>>>>> 2c7ea57e56c
+									 int ndeldbs, DbDirNode *deldbs,
 									 int xactflags, TransactionId twophase_xid,
 									 const char *twophase_gid);
 extern void xact_redo(XLogReaderState *record);
