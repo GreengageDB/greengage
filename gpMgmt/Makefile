@@ -51,12 +51,19 @@ install: generate_greengage_path_file
 # every user the same location.
 # 6.x: greengage_path.sh does not source this file yet; export ASAN_OPTIONS
 # or source the file manually.
+# quarantine_size_mb is a compromise between memory and diagnosability:
+# every instrumented process retains that much freed memory un-reusable,
+# and the CI run died under memory pressure at 64 MB, while 16 MB is small
+# enough for freed metadata to be recycled before a premature Release is
+# noticed -- silent corruption instead of a use-after-free report.  32 MB
+# paired with MAX_CONNECTIONS=6 in the workflow keeps the run alive while
+# keeping the larger window.
 ifeq ($(enable_asan),yes)
 install: install-asan-environment
 
 install-asan-environment:
 	mkdir -p $(DESTDIR)$(prefix)/etc/environment.d
-	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0:quarantine_size_mb=64:malloc_context_size=15:log_path=/var/tmp/asanlogs/asan}' \
+	printf '%s\n' 'ASAN_OPTIONS=$${ASAN_OPTIONS:-detect_leaks=0:verify_asan_link_order=0:quarantine_size_mb=32:malloc_context_size=15:log_path=/var/tmp/asanlogs/asan}' \
 	  > $(DESTDIR)$(prefix)/etc/environment.d/50-asan.conf
 endif
 

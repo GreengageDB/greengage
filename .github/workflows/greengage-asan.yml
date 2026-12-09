@@ -30,10 +30,12 @@ env:
   # at once.  Every AddressSanitizer-instrumented backend carries several
   # times its usual memory footprint, and with the memory bugs fixed the
   # whole suite runs to completion, so the sustained footprint of the later
-  # schedule groups is what sets the ceiling: at 12 the run still ended with
-  # the runner terminating the job under memory pressure.  8 keeps the
-  # peak well below that.
-  DEFAULT_MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=8 PGOPTIONS='-c optimizer=on' installcheck"
+  # schedule groups is what sets the ceiling: at 12 the runner terminated
+  # the job under memory pressure, and at 8 an oversized ASan quarantine
+  # (64 MB per process) did the same.  6 with the current 32 MB quarantine
+  # keeps the retained-freed-memory total near what the stable 8-way/16 MB
+  # run used, while doubling that run's per-process detection window.
+  DEFAULT_MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=6 PGOPTIONS='-c optimizer=on' installcheck"
 
 jobs:
   # Builds its own image with --enable-asan and fails on any AddressSanitizer
