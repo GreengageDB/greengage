@@ -90,10 +90,20 @@ jobs:
             -f ci/Dockerfile.ubuntu \
             .
 
-      - name: Tests under AddressSanitizer
+      # The suite runs as two independent steps, one per schedule, each with
+      # its own log collection and artifact upload: the greengage schedule
+      # holds the heavy tail groups, and when the runner dies there the core
+      # half's evidence still ships.  Each step builds a fresh cluster in its
+      # own container.
+      #
+      # The memory sampler records host memory every 30s into the collected
+      # asanlogs: a death under memory pressure leaves a curve instead of a
+      # guess.
+      - name: Tests under AddressSanitizer (core schedule)
         env:
           # env context is available in step-level env, unlike jobs.<job>.env
           MAKE_TEST_COMMAND: ${{ inputs.make_test_command || env.DEFAULT_MAKE_TEST_COMMAND }}
+        timeout-minutes: 130
         run: |
           docker run --name "$LOG_NAME" \
             -v /mnt/logs:/logs \
@@ -110,12 +120,18 @@ jobs:
               # and abort if they cannot create their report files there.
               mkdir -p /var/tmp/asanlogs
               chmod 1777 /var/tmp/asanlogs
+              ( while true; do
+                  echo "$(date -u +%H:%M:%S) $(free -m | sed -n "s/^Mem: *//p") swap:$(free -m | sed -n "s/^Swap: *//p")"
+                  sleep 30
+                done ) > /var/tmp/asanlogs/memlog 2>/dev/null &
+              sampler_pid=$!
               # Bound the suite so a hang cannot outlive the job: on timeout
               # the step fails gracefully and the log collection below still
               # runs, leaving behind the state the suite died in.
-              timeout --signal=ABRT --kill-after=5m 3h \
+              timeout --signal=ABRT --kill-after=5m 110m \
                 bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
               rc=$?
+              kill $sampler_pid 2>/dev/null
               # The report files: server logs, gpinitsystem logs, test output
               dirs="/var/tmp/asanlogs
                     /home/gpadmin/gpAdminLogs
@@ -129,21 +145,79 @@ jobs:
               # The report files are the only complete record; hand them to
               # the mounted log volume the artifact step uploads.
               if [ -d /var/tmp/asanlogs ] && ls /var/tmp/asanlogs/* >/dev/null 2>&1; then
-                cp -r /var/tmp/asanlogs /logs/asanlogs
+                cp -r /var/tmp/asanlogs /logs/asanlogs-core
               fi
               exit $rc'
 
-      - name: Collect logs
+      - name: Collect core schedule logs
         if: always()
         uses: greengagedb/greengage-ci/.github/actions/collect-logs@v26
         with:
-          log_path_prefix: asan_ggdb6_ubuntu24.04
+          log_path_prefix: asan_core
 
-      - name: Upload AddressSanitizer artifacts
+      - name: Upload core schedule artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: asan_ggdb6_ubuntu24.04
+          name: asan_core
+          path: /mnt/logs
+          retention-days: 7
+          if-no-files-found: warn  # Warning if no artifacts are found
+
+      - name: Remove core schedule container
+        if: always()
+        run: docker rm -f "$LOG_NAME"
+
+      - name: Tests under AddressSanitizer (greengage schedule)
+        env:
+          # The greengage schedule's make target is fixed regardless of the
+          # dispatch input: the input's command replaces the core step's.
+          MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=6 PGOPTIONS='-c optimizer=on' installcheck-greengage"
+        timeout-minutes: 200
+        run: |
+          docker run --name "$LOG_NAME-gg" \
+            -v /mnt/logs:/logs \
+            -e TEST_OS=ubuntu \
+            -e MAKE_TEST_COMMAND \
+            --sysctl 'kernel.sem=500 1024000 200 4096' \
+            "$IMAGE" \
+            /bin/bash -c '
+              mkdir -p /var/tmp/asanlogs
+              chmod 1777 /var/tmp/asanlogs
+              ( while true; do
+                  echo "$(date -u +%H:%M:%S) $(free -m | sed -n "s/^Mem: *//p") swap:$(free -m | sed -n "s/^Swap: *//p")"
+                  sleep 30
+                done ) > /var/tmp/asanlogs/memlog 2>/dev/null &
+              sampler_pid=$!
+              timeout --signal=ABRT --kill-after=5m 180m \
+                bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
+              rc=$?
+              kill $sampler_pid 2>/dev/null
+              dirs="/var/tmp/asanlogs
+                    /home/gpadmin/gpAdminLogs
+                    /home/gpadmin/gpdb_src/gpAux/gpdemo/datadirs
+                    /home/gpadmin/gpdb_src/src/test"
+              if grep -rIl "ERROR: AddressSanitizer" $dirs 2>/dev/null; then
+                echo "::error::AddressSanitizer reports found"
+                grep -rIh -A60 "ERROR: AddressSanitizer" $dirs 2>/dev/null | head -n 400
+                rc=1
+              fi
+              if [ -d /var/tmp/asanlogs ] && ls /var/tmp/asanlogs/* >/dev/null 2>&1; then
+                cp -r /var/tmp/asanlogs /logs/asanlogs-greengage
+              fi
+              exit $rc'
+
+      - name: Collect greengage schedule logs
+        if: always()
+        uses: greengagedb/greengage-ci/.github/actions/collect-logs@v26
+        with:
+          log_path_prefix: asan_greengage
+
+      - name: Upload greengage schedule artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asan_greengage
           path: /mnt/logs
           retention-days: 7
           if-no-files-found: warn  # Warning if no artifacts are found
