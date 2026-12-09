@@ -90,6 +90,12 @@ select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5))
 order by point(0.101, 0.101) <-> p;
 
 -- Check case with multiple rescans (bug #14641)
+-- GGDB: upstream exercises a k-NN index-only scan rescanned once per row of
+-- the VALUES list, which is what the query was written for (bug #14641).
+-- Greengage cannot plan that: the order-by operand references the outer
+-- query, and a parameter cannot cross a Motion, so bring_to_outer_query()
+-- refuses the ordered index path and the inner side is gathered, materialized
+-- and sorted instead.  The result rows are still upstream's.
 explain (costs off)
 select p from
   (values (box(point(0,0), point(0.5,0.5))),
