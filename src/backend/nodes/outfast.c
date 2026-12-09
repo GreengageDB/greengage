@@ -105,7 +105,7 @@
 
 /* Write a character-string (possibly NULL) varable */
 #define WRITE_STRING_VAR(var) \
-	{ int slen = var != NULL ? strlen(var) : 0; \
+	{ int slen = var != NULL ? strlen(var) : -1; \
 		appendBinaryStringInfo(str, (const char *)&slen, sizeof(int)); \
 		if (slen>0) appendBinaryStringInfo(str, var, slen);}
 

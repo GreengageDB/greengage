@@ -106,7 +106,13 @@
 #define READ_BOOL_FIELD(fldname) \
 	local_node->fldname = read_str_ptr[0] != 0;  Assert(read_str_ptr[0]==1 || read_str_ptr[0]==0); read_str_ptr++
 
-/* Read a character-string variable */
+/* Read a character-string variable
+ *
+ * The length is -1 for a NULL string and 0 for an empty one.  The read side
+ * must distinguish them: outfast.c used to encode both as 0, which turned
+ * every dispatched empty string (e.g. "CREATE TABLESPACE ... LOCATION ''")
+ * into NULL on the QE.
+ */
 #define READ_STRING_VAR(var) \
 	{ int slen; char * nn = NULL; \
 		memcpy(&slen, read_str_ptr, sizeof(int)); \
@@ -116,6 +122,9 @@
 		    memcpy(nn,read_str_ptr,slen); \
 		    read_str_ptr+=(slen); nn[slen]='\0'; \
 		} \
+		else if (slen == 0) \
+			nn = pstrdup(""); \
+		Assert(slen >= -1); \
 		var = nn;  }
 
 /* Read a character-string field */
