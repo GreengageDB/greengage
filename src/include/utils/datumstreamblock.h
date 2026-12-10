@@ -1367,6 +1367,14 @@ DatumStreamBlockRead_Get(DatumStreamBlockRead * dsr, Datum *datum, bool *null)
 	{
 		if (!dsr->delta_item)
 		{
+			/* The block's row count is block-controlled: stay in the datum area. */
+			if (dsr->datump >= dsr->datum_afterp)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block row count exceeds its data area"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
+
 			/*
 			 * Performance is so critical we don't use a switch statement here.
 			 */
@@ -1477,7 +1485,12 @@ DatumStreamBlockRead_AdvanceOrig(DatumStreamBlockRead * dsr)
 	}
 
 	Assert(dsr->datump >= dsr->datum_beginp);
-	Assert(dsr->datump < dsr->datum_afterp);
+	if (dsr->datump >= dsr->datum_afterp)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("datum stream block row count exceeds its data area"),
+				 errdetail_datumstreamblockread(dsr),
+				 errcontext_datumstreamblockread(dsr)));
 
 	++dsr->physical_datum_index;
 	//Initially, -1.

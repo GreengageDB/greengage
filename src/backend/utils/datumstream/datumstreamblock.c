@@ -220,6 +220,15 @@ DatumStreamBlockRead_GetReadyOrig(
 				 errcontext_datumstreamblockread(dsr)));
 	}
 
+	/* sz is block-controlled: validate it against the block size. */
+	if (blockOrig->sz < 0 || blockOrig->sz > bufferSize - minHeaderSize)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("bad datum stream Original block data size.  Header claims %d data bytes, block is %d bytes",
+						blockOrig->sz, bufferSize),
+				 errdetail_datumstreamblockread(dsr),
+				 errcontext_datumstreamblockread(dsr)));
+
 	if (!minimalIntegrityChecks)
 	{
 		DatumStreamBlock_IntegrityCheckOrig(
@@ -249,15 +258,27 @@ DatumStreamBlockRead_GetReadyOrig(
 	dsr->has_null = ((blockOrig->flags & DSB_HAS_NULLBITMAP) != 0);
 	if (dsr->has_null)
 	{
+		/*
+		 * The field nullsz byte length is MAXALIGN.
+		 * nullsz is block-controlled: validate the NULL bit-map fits
+		 * the block.
+		 */
+		if (blockOrig->nullsz < 0 ||
+			blockOrig->nullsz > bufferSize - minHeaderSize)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("bad datum stream Original block NULL bit-map size.  Found %d and the block is %d bytes",
+							blockOrig->nullsz, bufferSize),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+
 		dsr->null_bitmap_beginp = p;
 
 		DatumStreamBitMapRead_Init(
 								   &dsr->null_bitmap,
 								   dsr->null_bitmap_beginp,
 								   dsr->logical_row_count);
-		/*
-		 * The field nullsz byte length is MAXALIGN.
-		 */
+
 		p += blockOrig->nullsz;
 	}
 
@@ -283,6 +304,16 @@ DatumStreamBlockRead_GetReadyOrig(
 
 	unalignedHeaderSize = (int32) (p - dsr->buffer_beginp);
 	alignedHeaderSize = MAXALIGN(unalignedHeaderSize);
+
+	/* sz is block-controlled: validate the datum area fits the block. */
+	if (dsr->physical_data_size < 0 ||
+		alignedHeaderSize + dsr->physical_data_size > bufferSize)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("bad datum stream Original block data size.  Header claims %d data bytes, block is %d bytes",
+						dsr->physical_data_size, bufferSize),
+				 errdetail_datumstreamblockread(dsr),
+				 errcontext_datumstreamblockread(dsr)));
 
 	dsr->datum_beginp = dsr->buffer_beginp + alignedHeaderSize;
 	dsr->datum_afterp = dsr->datum_beginp + dsr->physical_data_size;
@@ -4535,6 +4566,11 @@ DatumStreamBlock_IntegrityCheckVarlena(
 			saveBeginOffset = currentOffset;
 			while (p < afterPadding)
 			{
+				/* afterPadding can run past the data end; stay in budget. */
+				if (remainingSize <= 0)
+				{
+					break;
+				}
 				if (*p != 0)
 				{
 					ereport(ERROR,
@@ -4549,10 +4585,6 @@ DatumStreamBlock_IntegrityCheckVarlena(
 				p++;
 				currentOffset++;
 				remainingSize--;
-				if (remainingSize <= 0)
-				{
-					break;
-				}
 			}
 		}
 
@@ -5486,6 +5518,9 @@ DatumStreamVersion_String(DatumStreamVersion datumStreamVersion)
 /*
  * varlena header info to string.
  */
+/* Bound the buffer to the longest format below, with margin. */
+static char varlenaInfoBuffer[256];
+
 static char *
 VarlenaInfoToBuffer(char *buffer, uint8 * p)
 {
@@ -5496,7 +5531,7 @@ VarlenaInfoToBuffer(char *buffer, uint8 * p)
 		struct varatt_external *ext = (struct varatt_external *) p;
 		bool		externalIsCompressed = (ext->va_extsize != ext->va_rawsize - VARHDRSZ);
 
-		sprintf(buffer,
+		snprintf(buffer, sizeof(varlenaInfoBuffer),
 			 "external (header ptr %p, header alignment %u, header 0x%.8x): "
 				"va_rawsize: %d, va_extsize %d, valueid %u, toastrelid %u (compressed %s)",
 				p,
@@ -5510,7 +5545,7 @@ VarlenaInfoToBuffer(char *buffer, uint8 * p)
 	}
 	else if (VARATT_IS_SHORT(p))
 	{
-		sprintf(buffer,
+		snprintf(buffer, sizeof(varlenaInfoBuffer),
 				"short (header ptr %p, header alignment %u, header 0x%.2x): "
 				"VARSIZE_SHORT %d, VARDATA_SHORT %p",
 				p,
@@ -5523,7 +5558,7 @@ VarlenaInfoToBuffer(char *buffer, uint8 * p)
 	{
 		varattrib_4b *comp = (varattrib_4b *) p;
 
-		sprintf(buffer,
+		snprintf(buffer, sizeof(varlenaInfoBuffer),
 		   "compressed (header ptr %p, header alignment %u, header 0x%.8x): "
 				"va_rawsize: %d, "
 				"VARSIZE_ANY %d, VARDATA_ANY %p",
@@ -5536,7 +5571,7 @@ VarlenaInfoToBuffer(char *buffer, uint8 * p)
 	}
 	else
 	{
-		sprintf(buffer,
+		snprintf(buffer, sizeof(varlenaInfoBuffer),
 			  "regular (header ptr %p, header alignment %u, header 0x%.8x): "
 				"VARSIZE_ANY %d, VARDATA_ANY %p",
 				p,
@@ -5548,8 +5583,6 @@ VarlenaInfoToBuffer(char *buffer, uint8 * p)
 
 	return buffer;
 }
-
-static char varlenaInfoBuffer[100];
 
 char *
 VarlenaInfoToString(uint8 * p)
