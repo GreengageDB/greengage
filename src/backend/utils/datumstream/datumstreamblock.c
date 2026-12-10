@@ -5517,8 +5517,13 @@ DatumStreamVersion_String(DatumStreamVersion datumStreamVersion)
 
 /*
  * varlena header info to string.
+ *
+ * Longest branch is "external": 116 bytes of literals plus the fields
+ * (%p 18, alignment %u 10, hex 8, two int32 11 each, two Oid %u 10 each,
+ * "false" 5) = at most 200 bytes including the NUL, so 256 fits with
+ * margin.  The size only bounds truncation of this debug text; the
+ * writes are snprintf-bounded regardless.
  */
-/* Bound the buffer to the longest format below, with margin. */
 static char varlenaInfoBuffer[256];
 
 static char *
