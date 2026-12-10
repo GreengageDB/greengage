@@ -229,6 +229,11 @@ installcheck-parallel: all tablespace-setup
 installcheck-greengage: all twophase_pqexecparams hooktest query_info_hook_test file_monitor tablespace-setup
 	$(pg_regress_installcheck) $(REGRESS_OPTS) --schedule=$(srcdir)/greengage_schedule $(MAXCONNOPT) $(EXTRA_TESTS)
 
+# The upstream-style schedule on its own: installcheck-good's first
+# --schedule, with the same prerequisites as installcheck-greengage.
+installcheck-core: all twophase_pqexecparams hooktest query_info_hook_test file_monitor tablespace-setup
+	$(pg_regress_installcheck) $(REGRESS_OPTS) --schedule=$(srcdir)/parallel_schedule $(MAXCONNOPT) $(EXTRA_TESTS)
+
 installcheck-tests: all tablespace-setup
 	$(pg_regress_installcheck) $(REGRESS_OPTS) $(TESTS) $(EXTRA_TESTS)
 

@@ -9,7 +9,7 @@ on:
     inputs:
       make_test_command:
         description: 'Arguments to make in the source tree'
-        default: "-k PGOPTIONS='-c optimizer=on' installcheck"
+        default: "-k MAX_CONNECTIONS=6 PGOPTIONS='-c optimizer=on' installcheck-core"
         type: string
   pull_request:
     branches:
@@ -35,7 +35,7 @@ env:
   # (64 MB per process) did the same.  6 with the current 32 MB quarantine
   # keeps the retained-freed-memory total near what the stable 8-way/16 MB
   # run used, while doubling that run's per-process detection window.
-  DEFAULT_MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=6 PGOPTIONS='-c optimizer=on' installcheck"
+  DEFAULT_MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=6 PGOPTIONS='-c optimizer=on' installcheck-core"
 
 jobs:
   # Builds its own image with --enable-asan and fails on any AddressSanitizer
@@ -92,18 +92,24 @@ jobs:
 
       # The suite runs as two independent steps, one per schedule, each with
       # its own log collection and artifact upload: the greengage schedule
-      # holds the heavy tail groups, and when the runner dies there the core
-      # half's evidence still ships.  Each step builds a fresh cluster in its
-      # own container.
+      # holds the heavy tail groups, and when one half fails or times out
+      # the other half's evidence still ships.  Each step builds a fresh
+      # cluster in its own container, which reuses $LOG_NAME because the
+      # collect-logs action picks the container up by that name.
       #
-      # The memory sampler records host memory every 30s into the collected
-      # asanlogs: a death under memory pressure leaves a curve instead of a
-      # guess.
+      # Measured on this workflow at MAX_CONNECTIONS=6: the parallel schedule
+      # takes ~13 min and the greengage schedule ~100 min, so the in-step
+      # timeouts leave a wide margin without approaching the 6 h job cap.
+      #
+      # The greengage step carries !cancelled(), not the default success()
+      # gate: a red core step must not skip it.  The memory sampler records
+      # host memory every 30s into the collected asanlogs, so a death under
+      # memory pressure leaves a curve instead of a guess.
       - name: Tests under AddressSanitizer (core schedule)
         env:
           # env context is available in step-level env, unlike jobs.<job>.env
           MAKE_TEST_COMMAND: ${{ inputs.make_test_command || env.DEFAULT_MAKE_TEST_COMMAND }}
-        timeout-minutes: 130
+        timeout-minutes: 60
         run: |
           docker run --name "$LOG_NAME" \
             -v /mnt/logs:/logs \
@@ -128,7 +134,7 @@ jobs:
               # Bound the suite so a hang cannot outlive the job: on timeout
               # the step fails gracefully and the log collection below still
               # runs, leaving behind the state the suite died in.
-              timeout --signal=ABRT --kill-after=5m 110m \
+              timeout --signal=ABRT --kill-after=5m 45m \
                 bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
               rc=$?
               kill $sampler_pid 2>/dev/null
@@ -169,13 +175,14 @@ jobs:
         run: docker rm -f "$LOG_NAME"
 
       - name: Tests under AddressSanitizer (greengage schedule)
+        if: ${{ !cancelled() }}
         env:
           # The greengage schedule's make target is fixed regardless of the
           # dispatch input: the input's command replaces the core step's.
           MAKE_TEST_COMMAND: "-k MAX_CONNECTIONS=6 PGOPTIONS='-c optimizer=on' installcheck-greengage"
-        timeout-minutes: 200
+        timeout-minutes: 180
         run: |
-          docker run --name "$LOG_NAME-gg" \
+          docker run --name "$LOG_NAME" \
             -v /mnt/logs:/logs \
             -e TEST_OS=ubuntu \
             -e MAKE_TEST_COMMAND \
@@ -189,7 +196,7 @@ jobs:
                   sleep 30
                 done ) > /var/tmp/asanlogs/memlog 2>/dev/null &
               sampler_pid=$!
-              timeout --signal=ABRT --kill-after=5m 180m \
+              timeout --signal=ABRT --kill-after=5m 160m \
                 bash /home/gpadmin/gpdb_src/concourse/scripts/ic_gpdb.bash
               rc=$?
               kill $sampler_pid 2>/dev/null
