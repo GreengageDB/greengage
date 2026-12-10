@@ -308,6 +308,15 @@ struct RxBufferPool
 
 	/* The list of free buffers. */
 	char	   *freeList;
+
+	/*
+	 * Memory corruption check: bounds of the payload addresses malloc'd
+	 * for this pool. Every buffer the pool touches must fall inside them;
+	 * used to reject a corrupted freelist head or link before it is
+	 * dereferenced.
+	 */
+	char	   *lo;
+	char	   *hi;
 };
 
 /*
@@ -316,7 +325,141 @@ struct RxBufferPool
  * maxCount is set to 1 to make sure there is always a buffer
  * for picking packets from OS buffer.
  */
-static RxBufferPool rx_buffer_pool = {1, 0, NULL};
+static RxBufferPool rx_buffer_pool = {1, 0, NULL, NULL, NULL};
+
+/*
+ * Memory corruption checks for the rx buffer pool.
+ *
+ * Each buffer carries an 8-byte guard word before its payload (8 bytes
+ * to keep alignment for the payload), and the pool keeps bounds of the
+ * payloads it has malloc'd.  The guard is written only by the pool
+ * itself, under ic_control_info.lock, so a violation is always real
+ * corruption, never a race.
+ *
+ * The guard word is a mix of the buffer's own address, so it cannot occur
+ * in packet data by accident and a stale pointer write cannot forge it.
+ * The low bit is the pool-membership flag: an idle live buffer holds
+ * rx_buf_guard_word(buf), a buffer on the free list holds the same word
+ * with the flag set, and a freed buffer holds zero -- so a coredump
+ * classifies any buffer by its word alone. A wild pointer landing inside
+ * the pool's range almost never lands on a slot whose word matches.
+ *
+ * The rx thread must not elog, so violations report through write_log()
+ * and abort(): a core is preserved with the offending operation on the
+ * stack, after dumping the pool state and the recent pool operations.
+ */
+
+typedef struct RxBufferGuard
+{
+	uint64		word;			/* rx_buf_guard_word(buf); bit 0 = in pool */
+} RxBufferGuard;
+
+#define RX_BUF_GUARD_SIZE	sizeof(RxBufferGuard)	/* one word, see below */
+#define RX_BUF_GUARD_FLAG	UINT64CONST(0x1)
+#define RX_BUF_GUARD(buf)	((RxBufferGuard *) ((char *) (buf) - RX_BUF_GUARD_SIZE))
+
+static inline uint64
+rx_buf_guard_word(char *buf)
+{
+	uint64		w = (uint64) (uintptr_t) buf;
+
+	/* splitmix64, random number based on the pointer */
+	w ^= w >> 33;
+	w *= UINT64CONST(0xFF51AFD7ED558CCD);
+	w ^= w >> 33;
+	w *= UINT64CONST(0xC4CEB9FE1A85EC53);
+	w ^= w >> 33;
+
+	/* keep bit 0 free for the pool-membership flag */
+	return w & ~RX_BUF_GUARD_FLAG;
+}
+
+/* Ring of the most recent pool operations, dumped when a tripwire fires. */
+typedef struct RxBufferTrip
+{
+	const char *op;
+	char	   *buf;
+	uint32		seq;
+} RxBufferTrip;
+
+#define RX_TW_RING_SIZE	64
+
+static RxBufferTrip rx_tw_ring[RX_TW_RING_SIZE];
+static int		rx_tw_ring_pos = 0;
+
+/*
+ * A buffer the pool is allowed to touch is an 8-byte aligned payload
+ * address inside the pool's malloc'd bounds.  Cheap enough to check on
+ * every pool operation, and checked before any dereference of a freelist
+ * head or link, so a garbage pointer is rejected instead of faulting.
+ */
+static inline bool
+rx_buf_plausible(RxBufferPool *p, char *buf)
+{
+	return (((uintptr_t) buf & 7) == 0 &&
+			buf >= p->lo && buf < p->hi);
+}
+
+static inline void
+rx_tw_record(const char *op, char *buf, uint32 seq)
+{
+	RxBufferTrip *e = &rx_tw_ring[rx_tw_ring_pos];
+
+	e->op = op;
+	e->buf = buf;
+	e->seq = seq;
+
+	rx_tw_ring_pos = (rx_tw_ring_pos + 1) % RX_TW_RING_SIZE;
+}
+
+/*
+ * Report pool corruption and die with a core.  Never returns.  The guard
+ * and packet header of 'buf' are dumped only when it passes the bounds
+ * check, so the dump itself cannot fault on a wild pointer.
+ */
+static void
+rx_buf_corrupt(const char *check, RxBufferPool *p, char *buf, MotionConn *conn)
+{
+	int			i;
+
+	write_log("Interconnect tripwire: rx buffer pool corruption: %s "
+			  "(count %d maxCount %d freeList %p buf %p)",
+			  check, p->count, p->maxCount, p->freeList, buf);
+
+	if (conn != NULL)
+		write_log("Interconnect tripwire: conn %p route %d node %d "
+				  "head %d tail %d size %d capacity %d seq %d",
+				  conn, conn->route, conn->conn_info.motNodeId,
+				  conn->pkt_q_head, conn->pkt_q_tail,
+				  conn->pkt_q_size, conn->pkt_q_capacity,
+				  conn->conn_info.seq);
+
+	if (buf != NULL && rx_buf_plausible(p, buf))
+	{
+		RxBufferGuard *guard = RX_BUF_GUARD(buf);
+		uint64		w = rx_buf_guard_word(buf);
+
+		write_log("Interconnect tripwire: buf %p guard word " UINT64_FORMAT
+				  " expected " UINT64_FORMAT " (idle) or " UINT64_FORMAT
+				  " (in pool), seq %u flags %d len %d",
+				  buf, guard->word, w, w | RX_BUF_GUARD_FLAG,
+				  ((icpkthdr *) buf)->seq,
+				  ((icpkthdr *) buf)->flags,
+				  ((icpkthdr *) buf)->len);
+	}
+
+	for (i = 0; i < RX_TW_RING_SIZE; i++)
+	{
+		RxBufferTrip *e = &rx_tw_ring[(rx_tw_ring_pos + i) % RX_TW_RING_SIZE];
+
+		if (e->op != NULL)
+			write_log("Interconnect tripwire: recent op %s buf %p seq %u",
+					  e->op, e->buf, e->seq);
+	}
+
+	fflush(NULL);
+	abort();
+}
 
 /*
  * SendBufferPool
@@ -2216,7 +2359,7 @@ getRxBuffer(RxBufferPool *p)
 			}
 
 			/* malloc is used for thread safty. */
-			ret = (icpkthdr *) malloc(Gp_max_packet_size);
+			ret = (icpkthdr *) malloc(Gp_max_packet_size + RX_BUF_GUARD_SIZE);
 
 			/*
 			 * Note: we return NULL if the malloc() fails -- and the
@@ -2224,7 +2367,36 @@ getRxBuffer(RxBufferPool *p)
 			 * the error, report it and start teardown.
 			 */
 			if (ret != NULL)
+			{
+				char	   *payload = (char *) ret + RX_BUF_GUARD_SIZE;
+				RxBufferGuard *guard = (RxBufferGuard *) ret;
+				uint64		w = rx_buf_guard_word(payload);
+
+				StaticAssertStmt(sizeof(RxBufferGuard) == 8,
+								 "RxBufferGuard must be exactly one 8-byte word");
+
+				/*
+				 * A stale word matching this payload's guard means glibc
+				 * handed back an address the pool still owns: heap
+				 * corruption or a missing freeRxBuffer.
+				 */
+				if (unlikely((guard->word & ~RX_BUF_GUARD_FLAG) == w))
+					rx_buf_corrupt("malloc returned a buffer that is still alive",
+								   p, payload, NULL);
+
+				guard->word = w;
+
+				if (p->lo == NULL || payload < p->lo)
+					p->lo = payload;
+
+				if (payload + Gp_max_packet_size > p->hi)
+					p->hi = payload + Gp_max_packet_size;
+
+				rx_tw_record("malloc", payload, 0);
+
+				ret = (icpkthdr *) payload;
 				p->count++;
+			}
 
 			break;
 		}
@@ -2247,9 +2419,34 @@ getRxBuffer(RxBufferPool *p)
 static inline void
 putRxBufferToFreeList(RxBufferPool *p, icpkthdr *buf)
 {
+	RxBufferGuard *guard = RX_BUF_GUARD(buf);
+	uint64		w;
+
+	/* A buffer handed to the pool must be a live allocation outside it. */
+	if (unlikely(!rx_buf_plausible(p, (char *) buf)))
+		rx_buf_corrupt("push of a buffer that is not a live pool allocation",
+					   p, (char *) buf, NULL);
+
+	w = rx_buf_guard_word((char *) buf);
+
+	if (unlikely(guard->word != w))
+	{
+		/* the in-pool flag set means it is already on the list */
+		if (guard->word == (w | RX_BUF_GUARD_FLAG))
+			rx_buf_corrupt("buffer pushed to the free list twice",
+						   p, (char *) buf, NULL);
+
+		rx_buf_corrupt("push of a buffer that is not an idle pool allocation",
+					   p, (char *) buf, NULL);
+	}
+
 	/* return the buffer into the free list. */
 	*(char **) buf = p->freeList;
 	p->freeList = (char *) buf;
+
+	guard->word = w | RX_BUF_GUARD_FLAG;
+
+	rx_tw_record("push", (char *) buf, ((icpkthdr *) buf)->seq);
 }
 
 /*
@@ -2270,9 +2467,42 @@ static inline icpkthdr *
 getRxBufferFromFreeList(RxBufferPool *p)
 {
 	icpkthdr   *buf = NULL;
+	char	   *head = p->freeList;
+	RxBufferGuard *guard;
+	uint64		w;
 
-	buf = (icpkthdr *) p->freeList;
-	p->freeList = *(char **) (p->freeList);
+	if (head != NULL)
+	{
+		/* The head must be a real pooled buffer before it is dereferenced. */
+		if (unlikely(!rx_buf_plausible(p, head)))
+			rx_buf_corrupt("freelist head is not a pool buffer", p, head, NULL);
+
+		guard = RX_BUF_GUARD(head);
+		w = rx_buf_guard_word(head);
+
+		if (unlikely(guard->word != (w | RX_BUF_GUARD_FLAG)))
+		{
+			if (guard->word == w)
+				rx_buf_corrupt("freelist head is not marked as in the pool (already popped)",
+							   p, head, NULL);
+
+			rx_buf_corrupt("freelist head is not a pool buffer", p, head, NULL);
+		}
+
+		p->freeList = *(char **) head;
+
+		/* Validate the new head before the next pop dereferences it. */
+		if (p->freeList != NULL && unlikely(!rx_buf_plausible(p, p->freeList)))
+			rx_buf_corrupt("freelist link is not a pool buffer",
+						   p, p->freeList, NULL);
+
+		guard->word = w;
+
+		rx_tw_record("pop", head, 0);
+
+		buf = (icpkthdr *) head;
+	}
+
 	return buf;
 }
 
@@ -2291,7 +2521,26 @@ getRxBufferFromFreeList(RxBufferPool *p)
 static inline void
 freeRxBuffer(RxBufferPool *p, icpkthdr *buf)
 {
-	free(buf);
+	RxBufferGuard *guard = RX_BUF_GUARD(buf);
+	uint64		w;
+
+	/* A buffer can only be freed once, and only from outside the pool. */
+	if (unlikely(!rx_buf_plausible(p, (char *) buf)))
+		rx_buf_corrupt("free of a buffer that is not a live pool allocation",
+					   p, (char *) buf, NULL);
+
+	w = rx_buf_guard_word((char *) buf);
+
+	if (unlikely(guard->word != w))
+		rx_buf_corrupt("free of a buffer that is not an idle pool allocation",
+					   p, (char *) buf, NULL);
+
+	guard->word = 0;
+
+	rx_tw_record("free", (char *) buf, 0);
+
+	free((char *) buf - RX_BUF_GUARD_SIZE);
+
 	p->count--;
 }
 
@@ -6834,6 +7083,10 @@ cacheFuturePacket(icpkthdr *pkt, struct sockaddr_storage *peer, int peer_len)
 	 * Reject packets with invalid sequence numbers and packets which have
 	 * been cached before.
 	 */
+	if (unlikely(conn->pkt_q_size > conn->pkt_q_capacity))
+		rx_buf_corrupt("connection ring size exceeds capacity",
+					   &rx_buffer_pool, (char *) pkt, conn);
+
 	if (pkt->seq > conn->pkt_q_size || pkt->seq == 0 || conn->pkt_q[pkt->seq - 1] != NULL)
 		return false;
 
