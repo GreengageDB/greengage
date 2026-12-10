@@ -251,6 +251,12 @@ EXPLAIN (COSTS OFF)
 SELECT circle_center(f1), round(radius(f1)) as radius FROM gcircle_tbl ORDER BY f1 <-> '(200,300)'::point LIMIT 10;
 SELECT circle_center(f1), round(radius(f1)) as radius FROM gcircle_tbl ORDER BY f1 <-> '(200,300)'::point LIMIT 10;
 
+-- GG: upstream exercises a k-NN index scan rescanned once per row of
+-- generate_series, which is what the query was written for (a memory leak in
+-- the reordering code).  Greengage cannot plan that: the order-by operand
+-- references the outer query, and a parameter cannot cross a Motion, so
+-- bring_to_outer_query() refuses the ordered index path and the subplan
+-- gathers the table and sorts instead.  The result rows are still upstream's.
 EXPLAIN (COSTS OFF)
 SELECT point(x,x), (SELECT f1 FROM gpolygon_tbl ORDER BY f1 <-> point(x,x) LIMIT 1) as c FROM generate_series(0,10,1) x;
 SELECT point(x,x), (SELECT f1 FROM gpolygon_tbl ORDER BY f1 <-> point(x,x) LIMIT 1) as c FROM generate_series(0,10,1) x;
