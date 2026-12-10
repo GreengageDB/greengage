@@ -1419,9 +1419,26 @@ pfree(void *pointer)
 	 */
 	StandardChunkHeader* header = (StandardChunkHeader *)
 		((char *) pointer - STANDARDCHUNKHEADERSIZE);
+
+	/*
+	 * The low bit of sharedHeader marks a chunk that was freed through
+	 * the allocator and is not live. Freeing it again is a double free,
+	 * so panic here immediately even on release builds instead of
+	 * corrupting the freelist.
+	 */
+	if (unlikely((uintptr_t) header->sharedHeader & ALLOC_CHUNK_FREED))
+		ereport(PANIC,
+				(errmsg("pfree of an already-freed chunk %p", pointer),
+				 errprintstack(true)));
+
 	context = header->sharedHeader->context;
 
-	AssertArg(MemoryContextIsValid(context));
+	/* Also check the context before trying to use it */
+	if (unlikely(!MemoryContextIsValid(context)))
+		ereport(PANIC,
+				(errmsg("pfree of chunk %p with corrupt owning context %p",
+						pointer, context),
+				 errprintstack(true)));
 
 #ifdef PGTRACE_ENABLED
 	PG_TRACE5(memctxt__free, 0, 0, 
@@ -1469,8 +1486,20 @@ repalloc(void *pointer, Size size)
 	 */
 	header = (StandardChunkHeader *)
 		((char *) pointer - STANDARDCHUNKHEADERSIZE);
+
+	/* See the panic note in pfree(). */
+	if (unlikely((uintptr_t) header->sharedHeader & ALLOC_CHUNK_FREED))
+		ereport(PANIC,
+				(errmsg("repalloc of an already-freed chunk %p", pointer),
+				 errprintstack(true)));
+
 	context = header->sharedHeader->context;
-	AssertArg(MemoryContextIsValid(context));
+
+	if (unlikely(!MemoryContextIsValid(context)))
+		ereport(PANIC,
+				(errmsg("repalloc of chunk %p with corrupt owning context %p",
+						pointer, context),
+				 errprintstack(true)));
 
 	if (!AllocSizeIsValid(size))
 		MemoryContextError(ERRCODE_INTERNAL_ERROR,
@@ -1561,9 +1590,20 @@ repalloc_huge(void *pointer, Size size)
 	 */
 	header = (StandardChunkHeader *)
 		((char *) pointer - STANDARDCHUNKHEADERSIZE);
+
+	/* See the panic note in pfree(). */
+	if (unlikely((uintptr_t) header->sharedHeader & ALLOC_CHUNK_FREED))
+		ereport(PANIC,
+				(errmsg("repalloc_huge of an already-freed chunk %p", pointer),
+				 errprintstack(true)));
+
 	context = header->sharedHeader->context;
 
-	AssertArg(MemoryContextIsValid(context));
+	if (unlikely(!MemoryContextIsValid(context)))
+		ereport(PANIC,
+				(errmsg("repalloc_huge of chunk %p with corrupt owning context %p",
+						pointer, context),
+				 errprintstack(true)));
 
 	/* isReset must be false already */
 	Assert(!context->isReset);
