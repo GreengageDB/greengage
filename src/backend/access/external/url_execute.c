@@ -108,7 +108,7 @@ destroy_execute_handle(execute_handle_t *h)
 	int hpid = h->pid;
 
 	cleanup_execute_handle(h);
-	if (h->pid != -1)
+	if (hpid != -1)
 	{
 #ifndef WIN32
 		int			status;

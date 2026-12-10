@@ -430,7 +430,7 @@ expand_targetlist(PlannerInfo *root, List *tlist, int command_type,
 								  0);
 				TargetEntry *new_tle = makeTargetEntry((Expr *) origvar,
 													   attrno,
-													   NameStr(att_tup->attname),
+													   pstrdup(NameStr(att_tup->attname)),
 													   true);
 				new_tlist = lappend(new_tlist, new_tle);
 				attrno++;

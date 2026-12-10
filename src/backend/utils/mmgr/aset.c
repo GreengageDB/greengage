@@ -473,6 +473,9 @@ void
 AllocFreeInfo(AllocSet set, AllocChunk chunk, bool isHeader)
 {
 #ifdef MEMORY_CONTEXT_CHECKING
+	/* requested_size is NOACCESS on a live chunk; defined only for reading */
+	VALGRIND_MAKE_MEM_DEFINED(&chunk->requested_size,
+							  sizeof(chunk->requested_size));
 	Assert(chunk->requested_size != 0xFFFFFFFF); /* This chunk must be in-use. */
 #endif
 
@@ -1266,7 +1269,28 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 	{
 		Assert(chunk->size >= size);
 
+		/*
+		 * Read the freelist link first: the chunk header itself is always
+		 * addressable here (the block's tail mark is lifted when the chunk
+		 * is carved, and neither wipe_mem nor mcxt.c's mempool free touch
+		 * the header).
+		 */
 		set->freelist[fidx] = (AllocChunk) chunk->sharedHeader;
+
+		/*
+		 * The two header fields rewritten below can carry stale NOACCESS
+		 * marks from the chunk's previous life (a mempool free of a bigger
+		 * chunk that recycled this address marks the whole data area, which
+		 * reaches past the smaller chunk's header). Legalize them before the
+		 * writes; chunk->size keeps its value from the previous life and
+		 * must stay defined.
+		 */
+		VALGRIND_MAKE_MEM_UNDEFINED(&chunk->sharedHeader,
+									sizeof(chunk->sharedHeader));
+#ifdef MEMORY_CONTEXT_CHECKING
+		VALGRIND_MAKE_MEM_UNDEFINED(&chunk->requested_size,
+									sizeof(chunk->requested_size));
+#endif
 
 		/*
 		 * The sharedHeader pointer until now was pointing to
@@ -1289,6 +1313,16 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 		/* fill the allocated space with junk */
 		randomize_mem((char *) AllocChunkGetPointer(chunk), size);
 #endif
+
+		if (isHeader)
+		{
+			/*
+			 * Same as in the block-carve path: a reused header chunk's
+			 * payload (the SharedChunkHeader) may carry NOACCESS marks from
+			 * an earlier free, and nothing else will make it addressable.
+			 */
+			VALGRIND_MAKE_MEM_UNDEFINED(chunk, ALLOC_CHUNKHDRSZ + chunk->size);
+		}
 
 		AllocAllocInfo(set, chunk, isHeader);
 		return AllocChunkGetPointer(chunk);
@@ -1438,7 +1472,21 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 	chunk = (AllocChunk) (block->freeptr);
 
 	/* Prepare to initialize the chunk header. */
-	VALGRIND_MAKE_MEM_UNDEFINED(chunk, ALLOC_CHUNK_USED);
+	if (isHeader)
+	{
+		/*
+		 * A header chunk's payload is the SharedChunkHeader itself, which
+		 * aset reads and writes through AllocAllocInfo/AllocFreeInfo and
+		 * mcxt.c's chunk-header walks. Unlike regular chunks it is not made
+		 * addressable through the caller's mempool (AllocSetAllocHeader
+		 * bypasses mcxt.c), so mark the full chunk here; otherwise the
+		 * payload keeps the block's NOACCESS mark and every header access
+		 * is reported as invalid.
+		 */
+		VALGRIND_MAKE_MEM_UNDEFINED(chunk, ALLOC_CHUNKHDRSZ + chunk_size);
+	}
+	else
+		VALGRIND_MAKE_MEM_UNDEFINED(chunk, ALLOC_CHUNK_USED);
 
 	block->freeptr += (chunk_size + ALLOC_CHUNKHDRSZ);
 	Assert(block->freeptr <= ((char *)UserPtr_GetEndPtr(block)));
@@ -1587,6 +1635,9 @@ AllocSetFreeImpl(MemoryContext context, void *pointer, bool isHeader)
 #endif
 		set->freelist[fidx] = chunk;
                 Assert(chunk->size > 0);
+
+		/* For ASan; Valgrind gets the same from VALGRIND_MEMPOOL_FREE() */
+		VALGRIND_MAKE_MEM_NOACCESS(pointer, chunk->size);
 	}
 }
 

@@ -2908,6 +2908,11 @@ CTranslatorDXLToExpr::PexprScalarFunc(const CDXLNode *pdxlnFunc)
 		{
 			CMDArrayCoerceCastGPDB *parrayCoerceCast =
 				(CMDArrayCoerceCastGPDB *) pmdcast;
+			// The cast function MDId is owned by the MD cache's cast object,
+			// and CScalarArrayCoerceExpr releases it in its destructor, so
+			// take a reference like the other CScalarArrayCoerceExpr
+			// construction sites do.
+			parrayCoerceCast->GetCastFuncMdId()->AddRef();
 			pop = GPOS_NEW(m_mp) CScalarArrayCoerceExpr(
 				m_mp, parrayCoerceCast->GetCastFuncMdId(), mdid_return_type,
 				parrayCoerceCast->TypeModifier(),
@@ -3610,7 +3615,6 @@ CTranslatorDXLToExpr::PexprScalarCast(const CDXLNode *pdxlnCast)
 	IMDId *mdid_type = dxl_op->MdidType();
 	IMDId *mdid_func = dxl_op->FuncMdId();
 	mdid_type->AddRef();
-	mdid_func->AddRef();
 
 	COperator *popChild = pexprChild->Pop();
 	IMDId *pmdidInput = CScalar::PopConvert(popChild)->MdidType();
@@ -3623,6 +3627,13 @@ CTranslatorDXLToExpr::PexprScalarCast(const CDXLNode *pdxlnCast)
 	{
 		CMDArrayCoerceCastGPDB *parrayCoerceCast =
 			(CMDArrayCoerceCastGPDB *) pmdcast;
+
+		// The cast function MDId is owned by the MD cache's cast object,
+		// and CScalarArrayCoerceExpr releases it in its destructor, so
+		// take a reference like the other CScalarArrayCoerceExpr
+		// construction sites do.
+		parrayCoerceCast->GetCastFuncMdId()->AddRef();
+
 		pexpr = GPOS_NEW(m_mp) CExpression(
 			m_mp,
 			GPOS_NEW(m_mp) CScalarArrayCoerceExpr(
@@ -3635,6 +3646,7 @@ CTranslatorDXLToExpr::PexprScalarCast(const CDXLNode *pdxlnCast)
 	}
 	else
 	{
+		mdid_func->AddRef();
 		pexpr = GPOS_NEW(m_mp) CExpression(
 			m_mp,
 			GPOS_NEW(m_mp) CScalarCast(m_mp, mdid_type, mdid_func, fRelabel),
