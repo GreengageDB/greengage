@@ -220,6 +220,15 @@ DatumStreamBlockRead_GetReadyOrig(
 				 errcontext_datumstreamblockread(dsr)));
 	}
 
+	/* sz and ndatum are block-controlled: validate them against the block. */
+	if (blockOrig->ndatum < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("bad datum stream Original block row count %d",
+						blockOrig->ndatum),
+				 errdetail_datumstreamblockread(dsr),
+				 errcontext_datumstreamblockread(dsr)));
+
 	/* sz is block-controlled: validate it against the block size. */
 	if (blockOrig->sz < 0 || blockOrig->sz > bufferSize - minHeaderSize)
 		ereport(ERROR,
