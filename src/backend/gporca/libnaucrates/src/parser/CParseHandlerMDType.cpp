@@ -82,23 +82,29 @@ CParseHandlerMDType::CParseHandlerMDType(
 //---------------------------------------------------------------------------
 CParseHandlerMDType::~CParseHandlerMDType()
 {
-	m_mdid->Release();
+	/*
+	 * Release every mdid member through SafeRelease: any of them may
+	 * still be nullptr when the corresponding dxl:Type child attribute
+	 * was omitted (or parsing was aborted midway), and Release() on a
+	 * null pointer is a null dereference.
+	 */
+	CRefCount::SafeRelease(m_mdid);
 	CRefCount::SafeRelease(m_distr_opfamily);
 	CRefCount::SafeRelease(m_legacy_distr_opfamily);
 	CRefCount::SafeRelease(m_part_opfamily);
-	m_mdid_eq_op->Release();
-	m_mdid_neq_op->Release();
-	m_mdid_lt_op->Release();
-	m_mdid_lteq_op->Release();
-	m_mdid_gt_op->Release();
-	m_mdid_gteq_op->Release();
-	m_mdid_cmp_op->Release();
-	m_mdid_array_type->Release();
-	m_mdid_min_op->Release();
-	m_mdid_max_op->Release();
-	m_mdid_avg_op->Release();
-	m_mdid_sum_op->Release();
-	m_mdid_count_op->Release();
+	CRefCount::SafeRelease(m_mdid_eq_op);
+	CRefCount::SafeRelease(m_mdid_neq_op);
+	CRefCount::SafeRelease(m_mdid_lt_op);
+	CRefCount::SafeRelease(m_mdid_lteq_op);
+	CRefCount::SafeRelease(m_mdid_gt_op);
+	CRefCount::SafeRelease(m_mdid_gteq_op);
+	CRefCount::SafeRelease(m_mdid_cmp_op);
+	CRefCount::SafeRelease(m_mdid_array_type);
+	CRefCount::SafeRelease(m_mdid_min_op);
+	CRefCount::SafeRelease(m_mdid_max_op);
+	CRefCount::SafeRelease(m_mdid_avg_op);
+	CRefCount::SafeRelease(m_mdid_sum_op);
+	CRefCount::SafeRelease(m_mdid_count_op);
 	CRefCount::SafeRelease(m_mdid_base_rel);
 }
 
@@ -259,11 +265,22 @@ CParseHandlerMDType::ParseMdid(const XMLCh *element_local_name,
 		{
 			token_type = mdidmapelem.m_edxltoken;
 			token_mdid = mdidmapelem.m_token_mdid;
+			break;
 		}
 	}
 
-	GPOS_ASSERT(EdxltokenSentinel != token_type);
-	GPOS_ASSERT(nullptr != token_mdid);
+	/*
+	 * Raise on an unknown child element of dxl:Type.  The rgmdidmap
+	 * loop leaves token_mdid null when nothing matches; the dereference
+	 * below is only valid when a token matched.
+	 */
+	if (EdxltokenSentinel == token_type || nullptr == token_mdid)
+	{
+		CWStringDynamic *str = CDXLUtils::CreateDynamicStringFromXMLChArray(
+			m_parse_handler_mgr->GetDXLMemoryManager(), element_local_name);
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
+	}
 
 	if (m_mdid_min_op == *token_mdid || m_mdid_max_op == *token_mdid ||
 		m_mdid_avg_op == *token_mdid || m_mdid_sum_op == *token_mdid ||
@@ -288,6 +305,11 @@ CParseHandlerMDType::ParseMdid(const XMLCh *element_local_name,
 BOOL
 CParseHandlerMDType::IsBuiltInType(const IMDId *mdid)
 {
+	if (nullptr == mdid)
+	{
+		return false;
+	}
+
 	if (IMDId::EmdidGeneral != mdid->MdidType())
 	{
 		return false;
@@ -330,6 +352,25 @@ CParseHandlerMDType::EndElement(const XMLCh *const,	 // element_uri,
 
 		// TODO:  - Jan 30, 2012; add support for other types of mdids
 
+	/*
+	 * Mdid is a required attribute of dxl:Type; a document that omits
+	 * it or carries an mdid of a different type is rejected here,
+	 * because CastMdid below is only valid for a present GPDB mdid.
+	 */
+		if (nullptr == m_mdid || IMDId::EmdidGeneral != m_mdid->MdidType())
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLMissingAttribute,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(EdxltokenMDType)->GetBuffer());
+		}
+
+		if (IMDId::EmdidGeneral != m_mdid->MdidType())
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::XmlstrToken(EdxltokenMdid),
+					   CDXLTokens::XmlstrToken(EdxltokenMDType));
+		}
+
 		const CMDIdGPDB *pmdidGPDB = CMDIdGPDB::CastMdid(m_mdid);
 
 		switch (pmdidGPDB->Oid())
@@ -368,23 +409,68 @@ CParseHandlerMDType::EndElement(const XMLCh *const,	 // element_uri,
 				{
 					m_part_opfamily->AddRef();
 				}
-				m_mdid_eq_op->AddRef();
-				m_mdid_neq_op->AddRef();
-				m_mdid_lt_op->AddRef();
-				m_mdid_lteq_op->AddRef();
-				m_mdid_gt_op->AddRef();
-				m_mdid_gteq_op->AddRef();
-				m_mdid_cmp_op->AddRef();
-				m_mdid_min_op->AddRef();
-				m_mdid_max_op->AddRef();
-				m_mdid_avg_op->AddRef();
-				m_mdid_sum_op->AddRef();
-				m_mdid_count_op->AddRef();
+				/*
+				 * A dxl:Type element may omit any of these children, so
+				 * the corresponding mdid members may still be nullptr
+				 * here; AddRef() on a null IMDId is a null dereference.
+				 * Guard each one, as m_mdid_base_rel already was.
+				 */
+				if (nullptr != m_mdid_eq_op)
+				{
+					m_mdid_eq_op->AddRef();
+				}
+				if (nullptr != m_mdid_neq_op)
+				{
+					m_mdid_neq_op->AddRef();
+				}
+				if (nullptr != m_mdid_lt_op)
+				{
+					m_mdid_lt_op->AddRef();
+				}
+				if (nullptr != m_mdid_lteq_op)
+				{
+					m_mdid_lteq_op->AddRef();
+				}
+				if (nullptr != m_mdid_gt_op)
+				{
+					m_mdid_gt_op->AddRef();
+				}
+				if (nullptr != m_mdid_gteq_op)
+				{
+					m_mdid_gteq_op->AddRef();
+				}
+				if (nullptr != m_mdid_cmp_op)
+				{
+					m_mdid_cmp_op->AddRef();
+				}
+				if (nullptr != m_mdid_min_op)
+				{
+					m_mdid_min_op->AddRef();
+				}
+				if (nullptr != m_mdid_max_op)
+				{
+					m_mdid_max_op->AddRef();
+				}
+				if (nullptr != m_mdid_avg_op)
+				{
+					m_mdid_avg_op->AddRef();
+				}
+				if (nullptr != m_mdid_sum_op)
+				{
+					m_mdid_sum_op->AddRef();
+				}
+				if (nullptr != m_mdid_count_op)
+				{
+					m_mdid_count_op->AddRef();
+				}
 				if (nullptr != m_mdid_base_rel)
 				{
 					m_mdid_base_rel->AddRef();
 				}
-				m_mdid_array_type->AddRef();
+				if (nullptr != m_mdid_array_type)
+				{
+					m_mdid_array_type->AddRef();
+				}
 
 				ULONG length = 0;
 				if (0 < m_type_length)
