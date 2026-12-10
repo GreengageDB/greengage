@@ -164,7 +164,10 @@ destroy-demo-cluster:
 
 check check-tests: all
 
-check check-tests installcheck installcheck-parallel installcheck-tests:
+# installcheck-greengage and installcheck-core run the two regression
+# schedules separately; delegate them like installcheck so make can be
+# invoked with them from the source root (as the test scripts do).
+check check-tests installcheck installcheck-parallel installcheck-tests installcheck-greengage installcheck-core:
 	$(MAKE) -C src/test/regress $@
 
 $(call recurse,check-world,src/test src/pl src/interfaces/ecpg contrib src/bin gpcontrib,check)
