@@ -4083,9 +4083,15 @@ get_cast_func(Oid oidSrc, Oid oidDest, bool *is_binary_coercible, Oid *oidCastFu
 	{
 		*is_binary_coercible = true;
 		*oidCastFunc = 0;
+		/*
+		 * Callers switch on the path type, so leaving it unset here reads
+		 * whatever the stack happens to hold.  A binary-coercible cast
+		 * needs no function, which is exactly RELABELTYPE.
+		 */
+		*pathtype = COERCION_PATH_RELABELTYPE;
 		return true;
 	}
-	
+
 	*is_binary_coercible = false;
 
 	*pathtype = find_coercion_pathway(oidDest, oidSrc, COERCION_IMPLICIT, oidCastFunc);
