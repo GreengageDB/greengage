@@ -2550,6 +2550,20 @@ CDXLOperatorFactory::GetDatumVal(CDXLMemoryManager *dxl_memory_manager,
 	// get the type id and value of the datum from attributes
 	IMDId *mdid = ExtractConvertAttrValueToMdId(dxl_memory_manager, attrs,
 												EdxltokenTypeId, target_elem);
+
+	/*
+	 * A serialized datum may carry any mdid type; CastMdid on a
+	 * non-GPDB mdid is undefined, and the assert below compiles out in
+	 * release builds, leaving the cast unchecked.  Raise like any other
+	 * malformed document.
+	 */
+	if (nullptr == mdid || IMDId::EmdidGeneral != mdid->MdidType())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::XmlstrToken(EdxltokenTypeId),
+				   CDXLTokens::XmlstrToken(target_elem));
+	}
+
 	GPOS_ASSERT(IMDId::EmdidGeneral == mdid->MdidType());
 	CMDIdGPDB *gpdb_mdid = CMDIdGPDB::CastMdid(mdid);
 
