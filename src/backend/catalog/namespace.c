@@ -70,6 +70,7 @@
 #include "utils/varlena.h"
 
 #include "cdb/cdbdisp_query.h"
+#include "cdb/cdboidsync.h"
 #include "cdb/cdbtm.h"
 #include "cdb/cdbgang.h"
 #include "cdb/cdbvars.h"
@@ -4202,6 +4203,14 @@ InitTempTableNamespace(void)
 	 * temp tables.  This works because the places that access the temp
 	 * namespace for my own backend skip permissions checks on it.
 	 */
+	/*
+	 * Utility mode may have taken namespace OIDs on the segments that the
+	 * coordinator's counter has not passed yet; a dispatched insert of one
+	 * of them would collide there.
+	 */
+	if (Gp_role == GP_ROLE_DISPATCH)
+		cdb_sync_oid_to_segments();
+
 	namespaceId = NamespaceCreate(namespaceName, BOOTSTRAP_SUPERUSERID,
 								  true);
 	/* Advance command counter to make namespace visible */

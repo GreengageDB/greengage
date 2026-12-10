@@ -28,6 +28,14 @@ in-memory catalog, so a cursor whose output type is a temporary composite
 type cannot output its columns.  Use a permanent composite type for such
 cursors.
 
+**Functions over temporary composite types.**  The row type of an
+in-memory temporary table exists only in the creating session, so no
+permanent object may depend on it: `CREATE FUNCTION` with a parameter or
+result of a temporary table's row type (and any other DDL recording a
+dependency on that type) is rejected with "cannot create a permanent
+object that depends on a temporary one".  7.x allowed such functions.
+Use a permanent composite type (`CREATE TYPE`) for the signature.
+
 **`CLUSTER`.**  Clustering a temporary table is rejected while the setting
 is on.  The command itself is a rewrite of the tuple order and could be
 supported by copying through the in-memory storage; for now the generic
@@ -39,3 +47,8 @@ recreate the table instead.
 temporary partitioned table are written to disk and name in-memory
 relation OIDs; other sessions see them as orphans referencing missing
 relations.  A rework of partition template storage is planned upstream.
+
+**AO segfile placement.**  The first insert into a temporary append-only
+table lands in segfile 1 instead of the reserved segfile 0, so
+`gp_toolkit.__gp_aoseg` reports a different `segno`. Truncation,
+vacuum and compaction are unaffected.
