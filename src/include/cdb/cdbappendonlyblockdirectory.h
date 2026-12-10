@@ -96,8 +96,9 @@ typedef struct MinipagePerColumnGroup
 #define NUM_MINIPAGE_ENTRIES (((MaxHeapTupleSize)/8 - sizeof(HeapTupleHeaderData) - 64 * 3)\
 							  / sizeof(MinipageEntry))
 
+/* A saved minipage may exceed the current session's limit. */
 #define IsMinipageFull(minipagePerColumnGroup) \
-	((minipagePerColumnGroup)->numMinipageEntries == (uint32) gp_blockdirectory_minipage_size)
+	((minipagePerColumnGroup)->numMinipageEntries >= (uint32) gp_blockdirectory_minipage_size)
 
 #define InvalidEntryNum (-1)
 

@@ -6,12 +6,12 @@
 -- us to predict block directory entries without having to worry about the
 -- table's distribution.
 
--- A small minipage makes each batch roll over several times.
-SET gp_blockdirectory_minipage_size = 1;
+SET gp_blockdirectory_minipage_size = 2;
 CREATE TABLE unique_index_ao_row (a INT unique) USING ao_row
     DISTRIBUTED REPLICATED;
 INSERT INTO unique_index_ao_row SELECT generate_series(1, 20000);
--- The previous statement left a full minipage.
+-- The saved two-entry minipage exceeds the new limit.
+SET gp_blockdirectory_minipage_size = 1;
 INSERT INTO unique_index_ao_row VALUES (20001);
 -- The first copy of 50000 is in the current, unflushed minipage.
 INSERT INTO unique_index_ao_row
