@@ -185,7 +185,7 @@ pgstat_fetch_replslot(NameData slotname)
 }
 
 void
-pgstat_replslot_to_serialized_name_cb(const PgStatShared_Common *header, NameData *name)
+pgstat_replslot_to_serialized_name_cb(const PgStat_HashKey *key, const PgStatShared_Common *header, NameData *name)
 {
 	namestrcpy(name, NameStr(((PgStatShared_ReplSlot *) header)->stats.slotname));
 }
