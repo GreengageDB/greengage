@@ -18,6 +18,22 @@ INSERT INTO unique_index_ao_column
     SELECT least(n, 50000) FROM generate_series(30001, 50001) AS n ORDER BY n;
 SELECT count(*) FROM unique_index_ao_column;
 DROP TABLE unique_index_ao_column;
+
+-- The wide first column holds the placeholder even though k is cheaper to scan.
+CREATE TABLE unique_index_ao_column (payload text, k int UNIQUE) USING ao_column
+    WITH (compresstype=none) DISTRIBUTED REPLICATED;
+INSERT INTO unique_index_ao_column
+    SELECT repeat('x', 512), n FROM generate_series(1, 2000) AS n;
+INSERT INTO unique_index_ao_column
+    SELECT repeat('x', 512), least(n, 6000) FROM generate_series(2001, 6001) AS n ORDER BY n;
+SELECT count(*) AS total, count(*) FILTER (WHERE k = 6000) AS duplicates
+    FROM unique_index_ao_column;
+
+-- After dropping the leading column, check both a pending and a committed key.
+ALTER TABLE unique_index_ao_column DROP COLUMN payload;
+INSERT INTO unique_index_ao_column VALUES (6000), (6000);
+INSERT INTO unique_index_ao_column VALUES (2000);
+DROP TABLE unique_index_ao_column;
 RESET gp_blockdirectory_minipage_size;
 
 -- Case 1: Conflict with committed transaction----------------------------------

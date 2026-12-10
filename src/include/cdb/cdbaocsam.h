@@ -404,6 +404,8 @@ typedef struct AOCSWriteColumnDescData
 } AOCSWriteColumnDescData;
 typedef AOCSWriteColumnDescData *AOCSWriteColumnDesc;
 
+extern int aocs_unique_check_column(Relation rel);
+
 /* function to help find the anchor column to scan */
 extern int 
 get_anchor_col(AOCSFileSegInfo **segInfos, int nseg, int natts, Relation aocsrel, AttrNumber *proj_atts, AttrNumber num_proj_atts);

@@ -191,10 +191,7 @@ init_internal_proj(AppendOnlyBlockDirectory *blockDirectory, bool *proj, bool us
 		/* anchor column is only for a CO table */
 		Assert(blockDirectory->isAOCol);
 
-		/*
-		 * We can't use appendOnlyMetaDataSnapshot as that isn't set up in certain paths (like
-		 * for unique checks). So, use a catalog snapshot instead to look up the column.
-		 */
+		/* Use a catalog snapshot to read the segment file metadata. */
 		snapshot = RegisterSnapshot(GetCatalogSnapshot(InvalidOid));
 		segInfos = GetAllAOCSFileSegInfo(blockDirectory->aoRel, snapshot, &nseg, NULL);
 
@@ -338,7 +335,11 @@ AppendOnlyBlockDirectory_Init_forUniqueChecks(
 
 	blockDirectory->blkdirIdx = index_open(blkdiridxid, AccessShareLock);
 
-	init_internal_proj(blockDirectory, NULL, blockDirectory->isAOCol);
+	/* A unique check needs only the column containing the placeholder. */
+	blockDirectory->proj_atts = palloc(sizeof(AttrNumber));
+	blockDirectory->proj_atts[0] = blockDirectory->isAOCol ?
+		aocs_unique_check_column(aoRel) : 0;
+	blockDirectory->num_proj_atts = 1;
 
 	init_internal(blockDirectory);
 }
@@ -1055,15 +1056,8 @@ AppendOnlyBlockDirectory_GetEntryForPartialScan(AppendOnlyBlockDirectory *blockD
  * Note about AOCO tables:
  * For AOCO tables, there are multiple block directory entries for each tid.
  * However, it is currently sufficient to check the block directory entry for
- * just one of these columns. We do so for the "anchor column" which is
- * picked using the same logic as regular table scan. Note that if we write a 
- * placeholder row for the anchor column being picked, there is a
- * guarantee that if there is a conflict on the placeholder row, the covering
- * block directory entry will be based on the same column i (as columnar DDL
- * changes need exclusive locks and placeholder rows can't be seen after tx end)
- * (We could just have checked the covers condition for column 0, as block
- * directory entries are inserted even for dropped columns. But, this may change
- * one day, and we want our code to be future-proof)
+ * just one of these columns. Uniqueness checks use the placeholder column,
+ * while index-only scans use their scan anchor.
  */
 bool
 AppendOnlyBlockDirectory_CoversTuple(

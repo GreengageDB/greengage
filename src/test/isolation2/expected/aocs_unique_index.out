@@ -27,6 +27,32 @@ SELECT count(*) FROM unique_index_ao_column;
 (1 row)
 DROP TABLE unique_index_ao_column;
 DROP TABLE
+
+-- The wide first column holds the placeholder even though k is cheaper to scan.
+CREATE TABLE unique_index_ao_column (payload text, k int UNIQUE) USING ao_column WITH (compresstype=none) DISTRIBUTED REPLICATED;
+CREATE TABLE
+INSERT INTO unique_index_ao_column SELECT repeat('x', 512), n FROM generate_series(1, 2000) AS n;
+INSERT 0 2000
+INSERT INTO unique_index_ao_column SELECT repeat('x', 512), least(n, 6000) FROM generate_series(2001, 6001) AS n ORDER BY n;
+ERROR:  duplicate key value violates unique constraint "unique_index_ao_column_k_key"
+DETAIL:  Key (k)=(6000) already exists.
+SELECT count(*) AS total, count(*) FILTER (WHERE k = 6000) AS duplicates FROM unique_index_ao_column;
+ total | duplicates 
+-------+------------
+ 2000  | 0          
+(1 row)
+
+-- After dropping the leading column, check both a pending and a committed key.
+ALTER TABLE unique_index_ao_column DROP COLUMN payload;
+ALTER TABLE
+INSERT INTO unique_index_ao_column VALUES (6000), (6000);
+ERROR:  duplicate key value violates unique constraint "unique_index_ao_column_k_key"
+DETAIL:  Key (k)=(6000) already exists.
+INSERT INTO unique_index_ao_column VALUES (2000);
+ERROR:  duplicate key value violates unique constraint "unique_index_ao_column_k_key"
+DETAIL:  Key (k)=(2000) already exists.
+DROP TABLE unique_index_ao_column;
+DROP TABLE
 RESET gp_blockdirectory_minipage_size;
 RESET
 
