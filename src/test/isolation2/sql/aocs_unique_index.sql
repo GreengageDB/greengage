@@ -6,6 +6,36 @@
 -- us to predict block directory entries without having to worry about the
 -- table's distribution.
 
+-- A small minipage makes each batch roll over several times.
+SET gp_blockdirectory_minipage_size = 1;
+CREATE TABLE unique_index_ao_column (a INT unique) USING ao_column
+    DISTRIBUTED REPLICATED;
+INSERT INTO unique_index_ao_column SELECT generate_series(1, 20000);
+-- The previous statement left a full minipage.
+INSERT INTO unique_index_ao_column VALUES (20001);
+-- The first copy of 50000 is in the current, unflushed minipage.
+INSERT INTO unique_index_ao_column
+    SELECT least(n, 50000) FROM generate_series(30001, 50001) AS n ORDER BY n;
+SELECT count(*) FROM unique_index_ao_column;
+DROP TABLE unique_index_ao_column;
+
+-- The wide first column holds the placeholder even though k is cheaper to scan.
+CREATE TABLE unique_index_ao_column (payload text, k int UNIQUE) USING ao_column
+    WITH (compresstype=none) DISTRIBUTED REPLICATED;
+INSERT INTO unique_index_ao_column
+    SELECT repeat('x', 512), n FROM generate_series(1, 2000) AS n;
+INSERT INTO unique_index_ao_column
+    SELECT repeat('x', 512), least(n, 6000) FROM generate_series(2001, 6001) AS n ORDER BY n;
+SELECT count(*) AS total, count(*) FILTER (WHERE k = 6000) AS duplicates
+    FROM unique_index_ao_column;
+
+-- After dropping the leading column, check both a pending and a committed key.
+ALTER TABLE unique_index_ao_column DROP COLUMN payload;
+INSERT INTO unique_index_ao_column VALUES (6000), (6000);
+INSERT INTO unique_index_ao_column VALUES (2000);
+DROP TABLE unique_index_ao_column;
+RESET gp_blockdirectory_minipage_size;
+
 -- Case 1: Conflict with committed transaction----------------------------------
 CREATE TABLE unique_index_ao_column (a bigint unique) USING ao_column
     DISTRIBUTED REPLICATED;
@@ -186,11 +216,8 @@ DROP TABLE unique_index_ao_column;
 
 -- Case 8: Conflict with to-be-committed transaction - generalization of case 7
 -- where there are multiple minipages (and block directory rows) in play from
--- the same insert.
---
--- This justifies why 1 placeholder row is enough and we don't need to flush a
--- placeholder row every time we insert a block directory row (i.e. start a new
--- in-memory minipage) throughout the course of a single insert.
+-- the same insert. The other sessions must wait for the inserting transaction.
+-- The same-statement case above needs coverage to detect its own earlier row.
 --
 -- 1. Uncommitted Tx 1 has inserted (4090 * (161 * 2 + 1) + 4) = 1321074 rows
 --    and is suspended, enough rows to fill 2 entire minipages (covers
@@ -199,7 +226,7 @@ DROP TABLE unique_index_ao_column;
 -- 3. Txs 5,6,7 inserts conflicting rows that map to the 2nd minipage and block.
 -- 4. Tx 8 inserts a conflicting row that maps to the 3rd minipage, which is
 --    currently only in-memory and it conflicts on the placeholder row and
---    blocks (showcases why 1 placeholder row is enough)
+--    blocks.
 -- 5. Tx 9 inserts a non-conflicting row for which there is no index entry and
 --    and is immediately successful (1321075).
 -- 6. Now Tx 1 resumes and tries to insert 1321075 and reports a unique

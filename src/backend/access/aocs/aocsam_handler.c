@@ -355,30 +355,16 @@ get_or_create_aoco_insert_descriptor(const Relation relation, int64 num_rows)
 		 * If we have a unique index, insert a placeholder block directory row to
 		 * entertain uniqueness checks from concurrent inserts. See
 		 * AppendOnlyBlockDirectory_InsertPlaceholder() for details.
-		 *
-		 * Note: For AOCO tables, we need to only insert a placeholder block
-		 * directory row for the 1st non-dropped column. This is because
-		 * during a uniqueness check, only the first non-dropped column's block
-		 * directory entry is consulted. (See AppendOnlyBlockDirectory_CoversTuple())
 		 */
 		if (relationHasUniqueIndex(relation))
 		{
-			int 				firstNonDroppedColumn = -1;
+			int 				colno = aocs_unique_check_column(relation);
 			int64 				firstRowNum;
 			DatumStreamWrite 	*dsw;
 			BufferedAppend 		*bufferedAppend;
 			int64 				fileOffset;
 
-			for(int i = 0; i < relation->rd_att->natts; i++)
-			{
-				if (!relation->rd_att->attrs[i].attisdropped) {
-					firstNonDroppedColumn = i;
-					break;
-				}
-			}
-			Assert(firstNonDroppedColumn != -1);
-
-			dsw = insertDesc->ds[firstNonDroppedColumn];
+			dsw = insertDesc->ds[colno];
 			firstRowNum = dsw->blockFirstRowNum;
 			bufferedAppend = &dsw->ao_write.bufferedAppend;
 			fileOffset = BufferedAppendNextBufferPosition(bufferedAppend);
@@ -386,7 +372,7 @@ get_or_create_aoco_insert_descriptor(const Relation relation, int64 num_rows)
 			AppendOnlyBlockDirectory_InsertPlaceholder(&insertDesc->blockDirectory,
 													   firstRowNum,
 													   fileOffset,
-													   firstNonDroppedColumn);
+													   colno);
 		}
 		state->insertDesc = insertDesc;
 		MemoryContextSwitchTo(oldcxt);
@@ -925,12 +911,9 @@ aoco_index_unique_check(Relation rel,
 	/*
 	 * FIXME: for when we want CREATE UNIQUE INDEX CONCURRENTLY to work
 	 * Unique constraint violation checks with SNAPSHOT_SELF are currently
-	 * required to support CREATE UNIQUE INDEX CONCURRENTLY. Currently, the
-	 * sole placeholder row inserted at first insert might not be visible to
-	 * the snapshot, if it was already updated by its actual first row. So,
-	 * we would need to flush a placeholder row at the beginning of each new
-	 * in-memory minipage. Currently, CREATE INDEX CONCURRENTLY isn't
-	 * supported, so we assume such a check satisfies SNAPSHOT_SELF.
+	 * required to support CREATE UNIQUE INDEX CONCURRENTLY. Currently,
+	 * CREATE INDEX CONCURRENTLY isn't supported on AO tables, so we assume
+	 * such a check satisfies SNAPSHOT_SELF.
 	 */
 	if (snapshot->snapshot_type == SNAPSHOT_SELF)
 		return true;
