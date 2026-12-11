@@ -156,6 +156,17 @@ extern TupleHashTable BuildTupleHashTableExt(PlanState *parent,
 											 MemoryContext metacxt,
 											 MemoryContext tablecxt,
 											 MemoryContext tempcxt, bool use_variable_hash_iv);
+extern TupleHashTable BuildTupleHashTableWithBucketContext(PlanState *parent,
+														   TupleDesc inputDesc,
+														   int numCols, AttrNumber *keyColIdx,
+														   const Oid *eqfuncoids,
+														   FmgrInfo *hashfunctions,
+														   Oid *collations,
+														   long nbuckets, Size additionalsize,
+														   MemoryContext metacxt,
+														   MemoryContext bucketcxt,
+														   MemoryContext tablecxt,
+														   MemoryContext tempcxt, bool use_variable_hash_iv);
 extern TupleHashEntry LookupTupleHashEntry(TupleHashTable hashtable,
 										   TupleTableSlot *slot,
 										   bool *isnew, uint32 *hash);
@@ -169,6 +180,9 @@ extern TupleHashEntry FindTupleHashEntry(TupleHashTable hashtable,
 										 ExprState *eqcomp,
 										 FmgrInfo *hashfunctions);
 extern void ResetTupleHashTable(TupleHashTable hashtable);
+extern bool TupleHashTableHasGrown(TupleHashTable hashtable);
+extern void RebuildTupleHashTableBuckets(TupleHashTable hashtable,
+										 MemoryContext bucketcxt);
 
 /*
  * prototypes from functions in execJunk.c

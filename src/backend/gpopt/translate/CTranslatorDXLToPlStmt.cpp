@@ -5666,17 +5666,22 @@ List *
 CTranslatorDXLToPlStmt::CreateTargetListWithNullsForDroppedCols(
 	List *target_list, const IMDRelation *md_rel)
 {
-	// There are cases where target list can be null
-	// Eg. insert rows with no columns into a table with no columns
+	// The target list can be empty when the table has no columns to take
+	// values from, e.g. insert rows with no columns into a table with no
+	// columns
 	//
 	// create table foo();
 	// insert into foo default values;
-	if (nullptr == target_list)
-	{
-		return nullptr;
-	}
-
-	GPOS_ASSERT(gpdb::ListLength(target_list) <= md_rel->ColumnCount());
+	//
+	// It is also empty when all columns of the table have been dropped, in
+	// which case we still have to produce a NULL for each dropped column
+	// below
+	//
+	// create table bar(a int);
+	// alter table bar drop column a;
+	// insert into bar default values;
+	GPOS_ASSERT(nullptr == target_list ||
+				gpdb::ListLength(target_list) <= md_rel->ColumnCount());
 
 	List *result_list = NIL;
 	ULONG last_tgt_elem = 0;
@@ -5705,6 +5710,9 @@ CTranslatorDXLToPlStmt::CreateTargetListWithNullsForDroppedCols(
 		}
 		else
 		{
+			// a live column always has an entry in the target list
+			GPOS_ASSERT(nullptr != target_list);
+
 			TargetEntry *target_entry =
 				(TargetEntry *) gpdb::ListNth(target_list, last_tgt_elem);
 			expr = (Expr *) gpdb::CopyObject(target_entry->expr);
