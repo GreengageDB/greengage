@@ -573,17 +573,13 @@ SELECT nextval('seq2');
 --SELECT lastval();
 DROP SEQUENCE seq2;
 -- should fail
-<<<<<<< HEAD
 --SELECT lastval();
-||||||| c4cc2850f4d
-SELECT lastval();
-ERROR:  lastval is not yet defined in this session
-=======
-SELECT lastval();
-ERROR:  lastval is not yet defined in this session
 -- unlogged sequences
 -- (more tests in src/test/recovery/)
-CREATE UNLOGGED SEQUENCE sequence_test_unlogged;
+--
+-- GGDB: this test assumes that default CACHE value for a sequence
+-- is equal to 1, whereas ours is 20. So, override it explicitly.
+CREATE UNLOGGED SEQUENCE sequence_test_unlogged CACHE 1;
 ALTER SEQUENCE sequence_test_unlogged SET LOGGED;
 \d sequence_test_unlogged
                    Sequence "public.sequence_test_unlogged"
@@ -599,7 +595,6 @@ ALTER SEQUENCE sequence_test_unlogged SET UNLOGGED;
  bigint |     1 |       1 | 9223372036854775807 |         1 | no      |     1
 
 DROP SEQUENCE sequence_test_unlogged;
->>>>>>> 2c7ea57e56c
 -- Test sequences in read-only transactions
 CREATE TEMPORARY SEQUENCE sequence_test_temp1;
 START TRANSACTION READ ONLY;

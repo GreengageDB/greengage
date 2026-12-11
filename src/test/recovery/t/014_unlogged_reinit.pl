@@ -20,8 +20,11 @@ my $pgdata = $node->data_dir;
 
 # Create an unlogged table and an unlogged sequence to test that forks
 # other than init are not copied.
+#
+# GGDB: this test assumes that default CACHE value for a sequence
+# is equal to 1, whereas ours is 20. So, override it explicitly.
 $node->safe_psql('postgres', 'CREATE UNLOGGED TABLE base_unlogged (id int)');
-$node->safe_psql('postgres', 'CREATE UNLOGGED SEQUENCE seq_unlogged');
+$node->safe_psql('postgres', 'CREATE UNLOGGED SEQUENCE seq_unlogged CACHE 1');
 
 my $baseUnloggedPath = $node->safe_psql('postgres',
 	q{select pg_relation_filepath('base_unlogged')});
@@ -56,7 +59,10 @@ ok(-f "$pgdata/${ts1UnloggedPath}_init", 'init fork in tablespace exists');
 ok(-f "$pgdata/$ts1UnloggedPath",        'main fork in tablespace exists');
 
 # Create more unlogged sequences for testing.
-$node->safe_psql('postgres', 'CREATE UNLOGGED SEQUENCE seq_unlogged2');
+#
+# GGDB: this test assumes that default CACHE value for a sequence
+# is equal to 1, whereas ours is 20. So, override it explicitly.
+$node->safe_psql('postgres', 'CREATE UNLOGGED SEQUENCE seq_unlogged2 CACHE 1');
 # This rewrites the sequence relation in AlterSequence().
 $node->safe_psql('postgres', 'ALTER SEQUENCE seq_unlogged2 INCREMENT 2');
 $node->safe_psql('postgres', "SELECT nextval('seq_unlogged2')");

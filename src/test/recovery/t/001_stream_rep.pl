@@ -63,8 +63,11 @@ print "standby 2: $result\n";
 is($result, qq(1002), 'check streamed content on standby 2');
 
 # Likewise, but for a sequence
+#
+# GGDB: this test assumes that default CACHE value for a sequence
+# is equal to 1, whereas ours is 20. So, override it explicitly.
 $node_primary->safe_psql('postgres',
-	"CREATE SEQUENCE seq1; SELECT nextval('seq1')");
+	"CREATE SEQUENCE seq1 CACHE 1; SELECT nextval('seq1')");
 
 # Wait for standbys to catch up
 $primary_lsn = $node_primary->lsn('write');

@@ -273,7 +273,10 @@ DROP SEQUENCE seq2;
 
 -- unlogged sequences
 -- (more tests in src/test/recovery/)
-CREATE UNLOGGED SEQUENCE sequence_test_unlogged;
+--
+-- GGDB: this test assumes that default CACHE value for a sequence
+-- is equal to 1, whereas ours is 20. So, override it explicitly.
+CREATE UNLOGGED SEQUENCE sequence_test_unlogged CACHE 1;
 ALTER SEQUENCE sequence_test_unlogged SET LOGGED;
 \d sequence_test_unlogged
 ALTER SEQUENCE sequence_test_unlogged SET UNLOGGED;
