@@ -25,7 +25,6 @@
 #include "nodes/execnodes.h"	/* CdbProcess, Slice, SliceTable */
 #include "postmaster/postmaster.h"
 #include "tcop/tcopprot.h"
-#include "utils/int8.h"
 #include "utils/sharedsnapshot.h"
 #include "utils/timestamp.h"
 #include "tcop/pquery.h"
@@ -545,6 +544,7 @@ cdbgang_parse_gpqeid_params(struct Port *port pg_attribute_unused(),
 	char	   *gpqeid = pstrdup(gpqeid_value);
 	char	   *cp;
 	char	   *np = gpqeid;
+	char       *endp;
 
 	/* gp_session_id */
 	if (gpqeid_next_param(&cp, &np))
@@ -554,7 +554,9 @@ cdbgang_parse_gpqeid_params(struct Port *port pg_attribute_unused(),
 	if (gpqeid_next_param(&cp, &np))
 	{
 #ifdef HAVE_INT64_TIMESTAMP
-		if (!scanint8(cp, true, &PgStartTime))
+		errno = 0;
+		PgStartTime = strtoi64(cp, &endp, 10);
+		if (errno != 0 || *endp != '\0' || cp == endp)
 			goto bad;
 #else
 		PgStartTime = strtod(cp, NULL);

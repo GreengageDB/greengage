@@ -46,7 +46,6 @@
 #include "utils/acl.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
-#include "utils/int8.h"
 #include "utils/lsyscache.h"
 #include "utils/snapmgr.h"
 #include "utils/syscache.h"
@@ -1594,8 +1593,11 @@ aorow_compression_ratio_internal(Relation parentrel)
 			TupleDesc	tupdesc = SPI_tuptable->tupdesc;
 			SPITupleTable *tuptable = SPI_tuptable;
 			HeapTuple	tuple = tuptable->vals[0];
+			bool        parse_failure = false;
 			int64		eof;
 			int64		eof_uncomp;
+			char       *endp;
+
 
 			/* we expect only 1 tuple */
 			Assert(proc == 1);
@@ -1612,9 +1614,23 @@ aorow_compression_ratio_internal(Relation parentrel)
 			{
 				compress_ratio = 1;
 			}
-			else if (scanint8(attr1, true, &eof) &&
-					 scanint8(attr2, true, &eof_uncomp))
+			else
 			{
+				errno = 0;
+				eof = strtoi64(attr1, &endp, 10);
+				if (errno != 0 || *endp != '\0' || attr1 == endp)
+					parse_failure = true;
+
+				errno = 0;
+				eof_uncomp = strtoi64(attr2, &endp, 10);
+				if (errno != 0 || *endp != '\0' || attr2 == endp)
+					parse_failure = true;
+
+				if (parse_failure)
+					ereport(ERROR,
+							(errcode(ERRCODE_INTERNAL_ERROR),
+							errmsg("unable to parse aorow compress_ratio string to int8.")));
+
 				/* guard against division by zero */
 				if (eof > 0)
 				{
@@ -1624,12 +1640,6 @@ aorow_compression_ratio_internal(Relation parentrel)
 					/* format to 2 digit decimal precision */
 					compress_ratio = round(compress_ratio * 100.0) / 100.0;
 				}
-			}
-			else
-			{
-				ereport(ERROR,
-						(errcode(ERRCODE_INTERNAL_ERROR),
-						errmsg("unable to parse aorow compress_ratio string to int8.")));
 			}
 		}
 
