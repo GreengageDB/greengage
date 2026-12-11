@@ -925,6 +925,23 @@ SELECT count(*) AS cur_t_rows FROM cur_t;
 DROP TABLE cur_t;
 DROP TABLE cur_warm;
 RESET gp_enable_temp_memory_catalog;
+-- A temporary external table keeps pg_foreign_table and its dependency on the
+-- external table server in memory with the table, scans, and drops cleanly.
+SET gp_enable_temp_memory_catalog = on;
+CREATE EXTERNAL WEB TABLE pg_temp.ext_tmp(line text)
+  EXECUTE 'echo hi' ON COORDINATOR FORMAT 'text';
+SELECT * FROM ext_tmp;
+ line 
+------
+ hi
+(1 row)
+
+CREATE WRITABLE EXTERNAL WEB TABLE pg_temp.ext_w(line text)
+  EXECUTE 'cat > /dev/null' FORMAT 'text';
+INSERT INTO ext_w VALUES ('written');
+DROP FOREIGN TABLE ext_w;
+DROP FOREIGN TABLE ext_tmp;
+RESET gp_enable_temp_memory_catalog;
 -- Triggers and rules must fire in name order regardless of creation order.
 SET gp_enable_temp_memory_catalog = on;
 CREATE FUNCTION trig_note() RETURNS trigger LANGUAGE plpgsql AS
