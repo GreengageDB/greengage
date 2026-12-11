@@ -25,6 +25,12 @@
 #define GPOS_WORKERPOOL_HT_SIZE (1024)		 // number of buckets in hash tables
 #define GPOS_WORKER_STACK_SIZE (500 * 1024)	 // max worker stack size
 
+// AddressSanitizer pads every stack frame with redzones
+#ifdef __SANITIZE_ADDRESS__
+#undef GPOS_WORKER_STACK_SIZE
+#define GPOS_WORKER_STACK_SIZE (4 * 500 * 1024)
+#endif
+
 namespace gpos
 {
 //------------------------------------------------------------------------

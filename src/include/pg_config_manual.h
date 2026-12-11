@@ -258,6 +258,16 @@
 /* #define USE_VALGRIND */
 
 /*
+ * With -fsanitize=address (GCC and recent Clang define __SANITIZE_ADDRESS__),
+ * the Valgrind client requests above are mapped to AddressSanitizer
+ * poisoning instead, see utils/memdebug.h.  As with Valgrind, it should be
+ * combined with MEMORY_CONTEXT_CHECKING.
+ */
+#if defined(__SANITIZE_ADDRESS__) && !defined(USE_VALGRIND)
+#define USE_ASAN
+#endif
+
+/*
  * Define this to cause pfree()'d memory to be cleared immediately, to
  * facilitate catching bugs that refer to already-freed values.
  * Right now, this gets defined automatically if --enable-cassert.
@@ -270,11 +280,26 @@
 /*
  * Define this to check memory allocation errors (scribbling on more
  * bytes than were allocated).  Right now, this gets defined
- * automatically if --enable-cassert or USE_VALGRIND.
+ * automatically if --enable-cassert, USE_VALGRIND or USE_ASAN.
  */
-#if defined(USE_ASSERT_CHECKING) || defined(USE_VALGRIND)
+#if defined(USE_ASSERT_CHECKING) || defined(USE_VALGRIND) || defined(USE_ASAN)
 #define MEMORY_CONTEXT_CHECKING
 #endif
+
+/*
+ * Define this to give every chunk of an AllocSet a malloc() block of its
+ * own, as if it were larger than the context's chunk limit.  pfree(), a
+ * repalloc() that moves the chunk and the reset of its context return the
+ * block with free(), which AddressSanitizer keeps in its quarantine, so a
+ * use of the chunk is reported even after palloc() has handed out the
+ * memory again, which the poisoning of free chunks cannot see.  It is slow
+ * and costs much memory: a block header and ASan's redzones for every
+ * chunk, and the quarantine of every process.  Code that decides by the
+ * memory a context allocated, such as a hash aggregate about to spill,
+ * decides differently than in a normal build.  Set it by
+ * CPPFLAGS=-DALLOCSET_MALLOC_EVERY_CHUNK in a build with --enable-asan.
+ */
+/* #define ALLOCSET_MALLOC_EVERY_CHUNK */
 
 /*
  * Define this to cause palloc()'d memory to be filled with random data, to

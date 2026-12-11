@@ -6975,13 +6975,17 @@ CTranslatorDXLToPlStmt::TranslateNestLoopParamList(
 		// left child context contains the target entry for the nest params col refs
 		const TargetEntry *target_entry = dxltrctxLeft->GetTargetEntry(ulColid);
 		GPOS_ASSERT(nullptr != target_entry);
-		Var *old_var = (Var *) target_entry->expr;
+		// not always a Var: a FULL JOIN USING column is a COALESCE
+		Node *old_expr = (Node *) target_entry->expr;
 
-		Var *new_var =
-			gpdb::MakeVar(OUTER_VAR, target_entry->resno, old_var->vartype,
-						  old_var->vartypmod, 0 /*varlevelsup*/);
-		new_var->varnoold = old_var->varnoold;
-		new_var->varoattno = old_var->varoattno;
+		Var *new_var = gpdb::MakeVar(
+			OUTER_VAR, target_entry->resno, gpdb::ExprType(old_expr),
+			gpdb::ExprTypeMod(old_expr), 0 /*varlevelsup*/);
+		if (IsA(old_expr, Var))
+		{
+			new_var->varnoold = ((Var *) old_expr)->varnoold;
+			new_var->varoattno = ((Var *) old_expr)->varoattno;
+		}
 
 		NestLoopParam *nest_params = MakeNode(NestLoopParam);
 		// right child context contains the param entry for the nest params col refs

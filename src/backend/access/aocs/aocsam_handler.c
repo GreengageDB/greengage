@@ -27,6 +27,7 @@
 #include "catalog/index.h"
 #include "catalog/pg_appendonly.h"
 #include "catalog/pg_attribute_encoding.h"
+#include "catalog/pg_type.h"
 #include "catalog/storage.h"
 #include "catalog/storage_xlog.h"
 #include "cdb/cdbappendonlyam.h"
@@ -1906,13 +1907,26 @@ aoco_index_build_range_scan(Relation heapRelation,
 			for (int i = 0; i < indexInfo->ii_NumIndexAttrs; i++)
 			{
 				AttrNumber attrnum = indexInfo->ii_IndexAttrNumbers[i];
-				Form_pg_attribute attr = TupleDescAttr(RelationGetDescr(heapRelation), attrnum - 1);
-				Var *var = makeVar(i,
-								   attrnum,
-								   attr->atttypid,
-								   attr->atttypmod,
-								   attr->attcollation,
-								   0);
+				Var *var;
+
+				/*
+				 * 0 is an expression column, which may use any column; a
+				 * whole-row Var makes the scan read them all.
+				 */
+				if (attrnum == InvalidAttrNumber)
+					var = makeVar(i, InvalidAttrNumber, RECORDOID, -1,
+								  InvalidOid, 0);
+				else
+				{
+					Form_pg_attribute attr = TupleDescAttr(RelationGetDescr(heapRelation), attrnum - 1);
+
+					var = makeVar(i,
+								  attrnum,
+								  attr->atttypid,
+								  attr->atttypmod,
+								  attr->attcollation,
+								  0);
+				}
 
 				/* Build a target list from index info */
 				tlist = lappend(tlist,

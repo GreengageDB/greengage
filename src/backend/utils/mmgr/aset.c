@@ -672,6 +672,10 @@ AllocSetContextCreateInternal(MemoryContext parent,
 	while ((Size) (set->allocChunkLimit + ALLOC_CHUNKHDRSZ) >
 		   (Size) ((maxBlockSize - ALLOC_BLOCKHDRSZ) / ALLOC_CHUNK_FRACTION))
 		set->allocChunkLimit >>= 1;
+#ifdef ALLOCSET_MALLOC_EVERY_CHUNK
+	/* Every chunk is large: see pg_config_manual.h. */
+	set->allocChunkLimit = 0;
+#endif
 
 	/* Finally, do the type-independent part of context creation */
 	MemoryContextCreate((MemoryContext) set,
@@ -913,11 +917,17 @@ AllocSetAlloc(MemoryContext context, Size size)
 
 	/*
 	 * If requested size exceeds maximum for chunks, allocate an entire block
-	 * for this request.
+	 * for this request.  With ALLOCSET_MALLOC_EVERY_CHUNK every request does,
+	 * an empty one too: its chunk gets a size above the limit of zero, by
+	 * which AllocSetFree and AllocSetRealloc tell a chunk of its own block.
 	 */
+#ifdef ALLOCSET_MALLOC_EVERY_CHUNK
+	if (true)
+#else
 	if (size > set->allocChunkLimit)
+#endif
 	{
-		chunk_size = MAXALIGN(size);
+		chunk_size = MAXALIGN(Max(size, 1));
 		blksize = chunk_size + ALLOC_BLOCKHDRSZ + ALLOC_CHUNKHDRSZ;
 		block = (AllocBlock) gp_malloc(blksize);
 		if (block == NULL)
@@ -967,10 +977,10 @@ AllocSetAlloc(MemoryContext context, Size size)
 		VALGRIND_MAKE_MEM_NOACCESS((char *) AllocChunkGetPointer(chunk) + size,
 								   chunk_size - size);
 
+		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
+
 		/* Disallow external access to private part of chunk header. */
 		VALGRIND_MAKE_MEM_NOACCESS(chunk, ALLOCCHUNK_PRIVATE_LEN);
-
-		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
 
 		return AllocChunkGetPointer(chunk);
 	}
@@ -1008,10 +1018,10 @@ AllocSetAlloc(MemoryContext context, Size size)
 		VALGRIND_MAKE_MEM_NOACCESS((char *) AllocChunkGetPointer(chunk) + size,
 								   chunk->size - size);
 
+		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
+
 		/* Disallow external access to private part of chunk header. */
 		VALGRIND_MAKE_MEM_NOACCESS(chunk, ALLOCCHUNK_PRIVATE_LEN);
-
-		MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
 
 		return AllocChunkGetPointer(chunk);
 	}
@@ -1171,10 +1181,10 @@ AllocSetAlloc(MemoryContext context, Size size)
 	VALGRIND_MAKE_MEM_NOACCESS((char *) AllocChunkGetPointer(chunk) + size,
 							   chunk_size - size);
 
+	MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
+
 	/* Disallow external access to private part of chunk header. */
 	VALGRIND_MAKE_MEM_NOACCESS(chunk, ALLOCCHUNK_PRIVATE_LEN);
-
-	MEMORY_ACCOUNT_INC_ALLOCATED(set, chunk->size);
 
 	return AllocChunkGetPointer(chunk);
 }
@@ -1267,6 +1277,9 @@ AllocSetFree(MemoryContext context, void *pointer)
 		chunk->requested_size = 0;
 #endif
 		set->freelist[fidx] = chunk;
+
+		/* For ASan; Valgrind gets the same from VALGRIND_MEMPOOL_FREE() */
+		VALGRIND_MAKE_MEM_NOACCESS(pointer, chunk->size);
 	}
 }
 
