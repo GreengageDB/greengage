@@ -212,12 +212,17 @@ struct TupleTableSlotOps
 	 * meaningful "system columns" in the copy. The copy is not be "owned" by
 	 * the slot i.e. the caller has to take responsibility to free memory
 	 * consumed by the slot.
+	 */
+	MinimalTuple (*copy_minimal_tuple) (TupleTableSlot *slot);
+
+	/*
+	 * The same as copy_minimal_tuple, but:
 	 *
 	 * The copy has "extra" bytes (maxaligned and zeroed) available before the
 	 * tuple, which is useful so that some callers may store extra data along
 	 * with the minimal tuple without the need for an additional allocation.
 	 */
-	MinimalTuple (*copy_minimal_tuple) (TupleTableSlot *slot, Size extra);
+	MinimalTuple (*copy_minimal_tuple_extra) (TupleTableSlot *slot, Size extra);
 };
 
 /*
@@ -468,7 +473,7 @@ ExecCopySlotHeapTuple(TupleTableSlot *slot)
 static inline MinimalTuple
 ExecCopySlotMinimalTuple(TupleTableSlot *slot)
 {
-	return slot->tts_ops->copy_minimal_tuple(slot, 0);
+	return slot->tts_ops->copy_minimal_tuple(slot);
 }
 
 /*
@@ -480,7 +485,7 @@ ExecCopySlotMinimalTuple(TupleTableSlot *slot)
 static inline MinimalTuple
 ExecCopySlotMinimalTupleExtra(TupleTableSlot *slot, Size extra)
 {
-	return slot->tts_ops->copy_minimal_tuple(slot, extra);
+	return slot->tts_ops->copy_minimal_tuple_extra(slot, extra);
 }
 
 /*
