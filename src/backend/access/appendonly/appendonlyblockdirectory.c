@@ -1310,7 +1310,7 @@ write_placeholder(AppendOnlyBlockDirectory *blockDirectory, int columnGroupNo,
 	write_minipage(blockDirectory, columnGroupNo, minipageInfo);
 	minipageInfo->numMinipageEntries--;
 
-	/* A later write in this command will update the placeholder tuple. */
+	/* Advance the command ID so this INSERT can update the placeholder later. */
 	CommandCounterIncrement();
 }
 
