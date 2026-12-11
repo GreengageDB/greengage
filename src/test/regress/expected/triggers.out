@@ -2035,9 +2035,14 @@ Triggers:
 alter table trigpart attach partition trigpart3 FOR VALUES FROM (2000) to (3000); -- fail
 ERROR:  trigger "trg1" for relation "trigpart3" already exists
 drop table trigpart3;
+-- GG: Greengage does not support statement triggers, so both CREATE
+-- TRIGGER statements below fail and \d shows only the inherited ROW
+-- trigger, trg1, with its ON TABLE trigpart attribution.
 -- check display of unrelated triggers
 create trigger samename after delete on trigpart execute function trigger_nothing();
+ERROR:  Triggers for statements are not yet supported
 create trigger samename after delete on trigpart1 execute function trigger_nothing();
+ERROR:  Triggers for statements are not yet supported
 \d trigpart1
              Table "public.trigpart1"
  Column |  Type   | Collation | Nullable | Default 
@@ -2046,7 +2051,6 @@ create trigger samename after delete on trigpart1 execute function trigger_nothi
  b      | integer |           |          | 
 Partition of: trigpart FOR VALUES FROM (0) TO (1000)
 Triggers:
-    samename AFTER DELETE ON trigpart1 FOR EACH STATEMENT EXECUTE FUNCTION trigger_nothing()
     trg1 AFTER INSERT ON trigpart1 FOR EACH ROW EXECUTE FUNCTION trigger_nothing(), ON TABLE trigpart
 
 drop table trigpart;

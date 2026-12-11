@@ -240,7 +240,7 @@ explain (verbose, costs off) select '42' union all select '43';
          Output: '42'::text
    ->  Result
          Output: '43'::text
-(5 rows)
+(7 rows)
 
 explain (verbose, costs off) select '42' union all select 43;
      QUERY PLAN     
@@ -250,7 +250,7 @@ explain (verbose, costs off) select '42' union all select 43;
          Output: 42
    ->  Result
          Output: 43
-(5 rows)
+(7 rows)
 
 -- check materialization of an initplan reference (bug #14524)
 explain (verbose, costs off)
@@ -267,7 +267,7 @@ select 1 = all (select (select 1));
                    Output: 1
            ->  Result
                  Output: $0
-(10 rows)
+(12 rows)
 
 select 1 = all (select (select 1));
  ?column? 
@@ -781,7 +781,7 @@ select 'foo'::text in (select 'bar'::name union all select 'bar'::name);
                  Output: 'bar'::name
            ->  Result
                  Output: 'bar'::name
-(8 rows)
+(10 rows)
 
 select 'foo'::text in (select 'bar'::name union all select 'bar'::name);
  ?column? 
@@ -801,10 +801,10 @@ select row(row(row(1))) = any (select row(row(1)));
    Output: (SubPlan 1)
    SubPlan 1
      ->  Materialize
-           Output: '("(1)")'::record
+           Output: (ROW(ROW(1)))
            ->  Result
-                 Output: '("(1)")'::record
-(7 rows)
+                 Output: ROW(ROW(1))
+(9 rows)
 
 select row(row(row(1))) = any (select row(row(1)));
  ?column? 
@@ -997,7 +997,7 @@ select * from exists_tbl t1
                        ->  Append
                              ->  Seq Scan on exists_tbl_null t2_4
                              ->  Seq Scan on exists_tbl_def t2_5
-(19 rows)
+(20 rows)
 
 select count(*) as matching_rows from exists_tbl t1
   where (exists(select 1 from exists_tbl t2 where t1.c1 = t2.c2) or c3 < 0);
@@ -1040,7 +1040,7 @@ explain (verbose, costs off)
      ->  Result
            Output: 'regression'::name
  Optimizer: Postgres query optimizer
-(9 rows)
+(10 rows)
 
 explain (verbose, costs off)
   select x, x from
@@ -1055,7 +1055,7 @@ explain (verbose, costs off)
            ->  Result
                  Output: random()
  Optimizer: Postgres query optimizer
-(8 rows)
+(9 rows)
 
 explain (verbose, costs off)
   select x, x from
@@ -1073,7 +1073,7 @@ explain (verbose, costs off)
            Output: 'regression'::name
            One-Time Filter: ("*VALUES*".column1 = "*VALUES*".column1)
  Optimizer: Postgres query optimizer
-(11 rows)
+(12 rows)
 
 explain (verbose, costs off)
   select x, x from
@@ -1089,7 +1089,7 @@ explain (verbose, costs off)
                  Output: random()
                  One-Time Filter: ("*VALUES*".column1 = "*VALUES*".column1)
  Optimizer: Postgres query optimizer
-(9 rows)
+(10 rows)
 
 --
 -- Test rescan of a hashed subplan (the use of random() is to prevent the
@@ -1275,7 +1275,7 @@ select * from
    SubPlan 1
      ->  Values Scan on "*VALUES*_1"
            Output: "*VALUES*_1".column1
-(5 rows)
+(7 rows)
 
 select * from
 (values
@@ -1323,7 +1323,7 @@ select * from int4_tbl where
                                                ->  Seq Scan on public.tenk1 a
                                                      Output: a.unique1
  Optimizer: Postgres query optimizer
-(25 rows)
+(26 rows)
 
 select * from int4_tbl where
   (case when f1 in (select unique1 from tenk1 a) then f1 else null end) in
@@ -1497,7 +1497,7 @@ select * from
    ->  ProjectSet
          Output: 9, unnest('{1,2,3,11,12,13}'::integer[])
          ->  Result
-(6 rows)
+(8 rows)
 
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
@@ -1530,7 +1530,7 @@ NOTICE:  x = 9, y = 8
  ProjectSet
    Output: 9, unnest('{1,2,3,11,12,13}'::integer[])
    ->  Result
-(4 rows)
+(5 rows)
 
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
@@ -1559,7 +1559,7 @@ select * from
    ->  ProjectSet
          Output: 9, unnest('{1,2,3,11,12,13}'::integer[])
          ->  Result
-(6 rows)
+(8 rows)
 
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
@@ -1622,7 +1622,7 @@ select * from explain_sq_limit();
                      Executor Memory: xxx  Segments: x  Max: xxkB (segment x)
                      ->  Seq Scan on sq_limit (actual rows=8 loops=1)
  Optimizer: Postgres query optimizer
-(10 rows)
+(9 rows)
 
 -- a subpath is sorted under a subqueryscan. however, the subqueryscan is not.
 -- whether the order of subpath can applied to the subqueryscan is up-to-implement.
@@ -1731,7 +1731,7 @@ select * from x where f1 = 1;
                ->  Seq Scan on public.subselect_tbl
                      Output: subselect_tbl.f1, random()
  Optimizer: Postgres query optimizer
-(10 rows)
+(11 rows)
 
 create temporary sequence ts;
 create table vol_test(a int, b int);
@@ -1752,7 +1752,7 @@ select * from x where a = 1;
                ->  Seq Scan on public.vol_test
                      Output: vol_test.a, nextval('ts'::regclass)
  Optimizer: Postgres query optimizer
-(10 rows)
+(11 rows)
 
 drop sequence ts;
 drop table vol_test;
@@ -1856,7 +1856,7 @@ select * from x;
                ->  WorkTable Scan on x x_1
                      Output: x_1.a
  Optimizer: Postgres query optimizer
-(13 rows)
+(14 rows)
 
 with recursive x(a) as
   ((values ('a'), ('b'))
@@ -1941,7 +1941,7 @@ select * from (with y as (select * from x) select * from y) ss;
    ->  Seq Scan on public.int4_tbl
          Output: int4_tbl.f1
  Optimizer: Postgres query optimizer
-(5 rows)
+(6 rows)
 
 explain (verbose, costs off)
 with x as materialized (select * from int4_tbl)
@@ -1967,7 +1967,7 @@ select * from (with x as (select 2 as y) select * from x) ss;
 -------------
  Result
    Output: 2
-(2 rows)
+(4 rows)
 
 -- Row marks are not pushed into CTEs
 explain (verbose, costs off)
@@ -1980,6 +1980,6 @@ select * from x for update;
    ->  Seq Scan on public.subselect_tbl
          Output: subselect_tbl.f1, subselect_tbl.f2, subselect_tbl.f3
  Optimizer: Postgres query optimizer
-(5 rows)
+(6 rows)
 
 set gp_cte_sharing to off;

@@ -422,6 +422,26 @@ select p from gist_tbl where circle(p,1) @> circle(point(0,0),0.95);
  (0,0)
 (1 row)
 
+-- Also check that use_physical_tlist doesn't trigger in such cases.
+explain (verbose, costs off)
+select count(*) from gist_tbl;
+                         QUERY PLAN                          
+-------------------------------------------------------------
+ Finalize Aggregate
+   Output: count()
+   ->  Gather Motion 3:1  (slice1; segments: 3)
+         Output: (PARTIAL count())
+         ->  Partial Aggregate
+               Output: PARTIAL count()
+               ->  Seq Scan on public.gist_tbl
+(9 rows)
+
+select count(*) from gist_tbl;
+ count 
+-------
+ 10001
+(1 row)
+
 -- This case isn't supported, but it should at least EXPLAIN correctly.
 -- GGDB: point(-1,-1) is outside every circle, so all distances are unique.
 -- With point(0,0), 15 rows tie at distance 0 and ORCA, which does not use
