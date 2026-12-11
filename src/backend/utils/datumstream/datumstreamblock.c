@@ -56,6 +56,19 @@ att_align_zero(char *data, char alignchar)
 }
 
 /*
+ * VarlenaInfoToString reads the 4-byte header unconditionally; the
+ * integrity checker calls it from error paths that may have fewer than
+ * VARHDRSZ bytes left.
+ */
+static const char *
+VarlenaInfoToStringSafe(uint8 * p, int32 remainingSize)
+{
+	if (remainingSize < VARHDRSZ)
+		return "(truncated)";
+	return VarlenaInfoToString(p);
+}
+
+/*
  * DatumStreamBlockRead.
  */
 /*	PERFORMANCE EXPERIMENT: Only do integrity and trace checking for DEBUG builds... */
@@ -4636,7 +4649,7 @@ DatumStreamBlock_IntegrityCheckVarlena(
 								remainingSize,
 								physicalDataSize,
 								count,
-								VarlenaInfoToString(p)),
+								VarlenaInfoToStringSafe(p, remainingSize)),
 						 errdetailCallback(errdetailArg),
 						 errcontextCallback(errcontextArg)));
 			}
@@ -4650,7 +4663,7 @@ DatumStreamBlock_IntegrityCheckVarlena(
 								remainingSize,
 								physicalDataSize,
 								count,
-								VarlenaInfoToString(p)),
+								VarlenaInfoToStringSafe(p, remainingSize)),
 						 errdetailCallback(errdetailArg),
 						 errcontextCallback(errcontextArg)));
 			}
@@ -4661,6 +4674,19 @@ DatumStreamBlock_IntegrityCheckVarlena(
 			{
 				ereport(ERROR,
 						(errmsg("Bad datum stream %s variable-length item at physical offset %d.  Remaining length %d too short for regular varlena 4 byte header (physical item index #%d)",
+								DatumStreamVersion_String(datumStreamVersion),
+								currentOffset,
+								remainingSize,
+								count),
+						 errdetailCallback(errdetailArg),
+						 errcontextCallback(errcontextArg)));
+			}
+
+			/* an external varlena header is bigger still */
+			if (remainingSize < VARHDRSZ_EXTERNAL && VARATT_IS_1B_E(p))
+			{
+				ereport(ERROR,
+						(errmsg("Bad datum stream %s variable-length item at physical offset %d.  Remaining length %d too short for external varlena header (physical item index #%d)",
 								DatumStreamVersion_String(datumStreamVersion),
 								currentOffset,
 								remainingSize,
@@ -4692,7 +4718,7 @@ DatumStreamBlock_IntegrityCheckVarlena(
 								remainingSize,
 								physicalDataSize,
 								count,
-								VarlenaInfoToString(p)),
+								VarlenaInfoToStringSafe(p, remainingSize)),
 						 errdetailCallback(errdetailArg),
 						 errcontextCallback(errcontextArg)));
 			}
@@ -4706,7 +4732,7 @@ DatumStreamBlock_IntegrityCheckVarlena(
 								remainingSize,
 								physicalDataSize,
 								count,
-								VarlenaInfoToString(p)),
+								VarlenaInfoToStringSafe(p, remainingSize)),
 						 errdetailCallback(errdetailArg),
 						 errcontextCallback(errcontextArg)));
 			}

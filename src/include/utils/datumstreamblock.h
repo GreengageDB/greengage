@@ -1264,7 +1264,28 @@ DatumStreamBlockRead_Get(DatumStreamBlockRead * dsr, Datum *datum, bool *null)
 #ifdef USE_ASSERT_CHECKING
 		int32		varLen;
 #endif
+		int32		remaining;
+
 		Assert(dsr->delta_item == false);
+
+		remaining = (int32) (dsr->datum_afterp - dsr->datump);
+
+		/*
+		 * The returned datum's header must fit the remaining bytes,
+		 * as its reader will need them (short varlena: 1 byte).
+		 */
+		if (remaining < 1)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream block truncated at the end of its data area"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+		if (remaining < (int32) VARHDRSZ && VARATT_IS_4B_U(dsr->datump))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream block truncated varlena header"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
 
 		*datum = PointerGetDatum(dsr->datump);
 		Assert(VARATT_IS_SHORT(DatumGetPointer(*datum)) || !VARATT_IS_EXTERNAL(DatumGetPointer(*datum)));
@@ -1372,6 +1393,15 @@ DatumStreamBlockRead_Get(DatumStreamBlockRead * dsr, Datum *datum, bool *null)
 				ereport(ERROR,
 						(errcode(ERRCODE_DATA_CORRUPTED),
 						 errmsg("datum stream block row count exceeds its data area"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
+
+			/* a fixed-length item must fit the remaining bytes, too */
+			if (dsr->typeInfo.datumlen > 0 &&
+				(int32) (dsr->datum_afterp - dsr->datump) < dsr->typeInfo.datumlen)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block truncated fixed-length item"),
 						 errdetail_datumstreamblockread(dsr),
 						 errcontext_datumstreamblockread(dsr)));
 
@@ -1536,16 +1566,53 @@ DatumStreamBlockRead_AdvanceOrig(DatumStreamBlockRead * dsr)
 		if (dsr->typeInfo.datumlen == -1)
 		{
 			struct varlena *s = (struct varlena *) dsr->datump;
+			int32		remaining;
 
 			Assert(dsr->datump >= dsr->datum_beginp);
 			Assert(dsr->datump < dsr->datum_afterp);
 
+			remaining = (int32) (dsr->datum_afterp - dsr->datump);
+
+			/*
+			 * A 4-byte varlena header does not fit the remaining bytes;
+			 * refuse to read it.  (Short varlena carries a 1-byte header.)
+			 */
+			if (remaining < 1)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block truncated at the end of its data area"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
+			if (remaining < (int32) VARHDRSZ && VARATT_IS_4B_U(dsr->datump))
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block truncated varlena header"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
+
+			/* an external varlena header does not fit either */
+			if (remaining < (int32) VARHDRSZ_EXTERNAL &&
+				VARATT_IS_1B_E(dsr->datump))
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block truncated external varlena header"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
+
 			dsr->datump += VARSIZE_ANY(s);
+
+			/* the item must fit the remaining bytes, too */
+			if (dsr->datump > dsr->datum_afterp)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block varlena item length exceeds the data area"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
 
 			/*
 			 * Skip any possible zero paddings AFTER PREVIOUS varlena data.
 			 */
-			if (*dsr->datump == 0)
+			if (dsr->datump < dsr->datum_afterp && *dsr->datump == 0)
 			{
 				dsr->datump = (uint8 *) att_align_nominal(dsr->datump, dsr->typeInfo.align);
 			}
@@ -1595,6 +1662,15 @@ DatumStreamBlockRead_AdvanceOrig(DatumStreamBlockRead * dsr)
 		else
 		{
 			dsr->datump += dsr->typeInfo.datumlen;
+
+			/* the item must fit the remaining bytes, too */
+			if (dsr->datump > dsr->datum_afterp)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block fixed-length item exceeds the data area"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
+
 
 			/*
 			 * PERFORMANCE EXPERIMENT: Only do integrity and trace checking
@@ -2041,6 +2117,15 @@ DatumStreamBlockRead_AdvanceDense(DatumStreamBlockRead * dsr)
 		else
 		{
 			dsr->datump += dsr->typeInfo.datumlen;
+
+			/* the item must fit the remaining bytes, too */
+			if (dsr->datump > dsr->datum_afterp)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATA_CORRUPTED),
+						 errmsg("datum stream block fixed-length item exceeds the data area"),
+						 errdetail_datumstreamblockread(dsr),
+						 errcontext_datumstreamblockread(dsr)));
+
 		}
 	}
 
