@@ -29,6 +29,7 @@
 #include "access/tableam.h"
 #include "access/sysattr.h"
 #include "access/tableam.h"
+#include "access/tempcat.h"
 #include "access/tupconvert.h"
 #include "access/xact.h"
 #include "access/xlog.h"
@@ -341,6 +342,9 @@ static void ATSimpleRecursion(List **wqueue, Relation rel,
 static void ATCheckPartitionsNotInUse(Relation rel, LOCKMODE lockmode);
 static void ATTypedTableRecursion(List **wqueue, Relation rel, AlterTableCmd *cmd,
 								  LOCKMODE lockmode);
+static bool tempcat_scope_for_rel(Relation rel);
+static void tempcat_check_no_temp_dependents(Oid classid, Oid objid,
+											 const char *objdesc);
 static List *find_typed_table_dependencies(Oid typeOid, const char *typeName,
 										   DropBehavior behavior);
 static void ATPrepAddColumn(List **wqueue, Relation rel, bool recurse, bool recursing,
@@ -646,6 +650,10 @@ DefineRelation(CreateStmt *stmt, char relkind, Oid ownerId,
 				(errcode(ERRCODE_INVALID_TABLE_DEFINITION),
 				 errmsg("ON COMMIT can only be used on temporary tables")));
 
+	if (stmt->relation->relpersistence == RELPERSISTENCE_TEMP &&
+		Gp_role == GP_ROLE_DISPATCH)
+		tempcat_check_rr_create();
+
 	if (stmt->partspec != NULL)
 	{
 		/*
@@ -670,6 +678,8 @@ DefineRelation(CreateStmt *stmt, char relkind, Oid ownerId,
 	 */
 	namespaceId =
 		RangeVarGetAndCheckCreationNamespace(stmt->relation, NoLock, NULL);
+
+	BEGIN_TEMP_TABLE_SCOPE(stmt->relation->relpersistence == RELPERSISTENCE_TEMP);
 
 	/*
 	 * Security check: disallow creating temp tables from security-restricted
@@ -1570,6 +1580,8 @@ DefineRelation(CreateStmt *stmt, char relkind, Oid ownerId,
 	 * visible to anyone else anyway, until commit).
 	 */
 	relation_close(rel, NoLock);
+
+	END_TEMP_TABLE_SCOPE();
 
 	return address;
 }
@@ -3775,6 +3787,10 @@ renameatt_internal(Oid myrelid,
 		ListCell   *lo,
 				   *li;
 
+		if (!recursing)
+			tempcat_check_no_temp_dependents(RelationRelationId, myrelid,
+											 get_rel_name(myrelid));
+
 		/*
 		 * we need the number of parents for each child so that the recursive
 		 * calls to renameatt() can determine whether there are any parents
@@ -3999,6 +4015,10 @@ rename_constraint_internal(Oid myrelid,
 					   *child_numparents;
 			ListCell   *lo,
 					   *li;
+
+			if (!recursing)
+				tempcat_check_no_temp_dependents(RelationRelationId, myrelid,
+												 get_rel_name(myrelid));
 
 			child_oids = find_all_inheritors(myrelid, AccessExclusiveLock,
 											 &child_numparents);
@@ -5029,6 +5049,8 @@ ATController(AlterTableStmt *parsetree,
 
 	cdb_sync_oid_to_segments();
 
+	BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(rel));
+
 	/* Phase 1: preliminary examination of commands, create work queue */
 	/*
 	 * In QE, we receive an already-prepped work queue from the QD.
@@ -5081,6 +5103,8 @@ ATController(AlterTableStmt *parsetree,
 		parsetree->lockmode = lockmode;
 		parsetree->wqueue = wqueue;
 	}
+
+	END_TEMP_TABLE_SCOPE();
 }
 
 /*
@@ -5708,6 +5732,12 @@ ATRewriteCatalogs(List **wqueue, LOCKMODE lockmode)
 			 */
 			rel = relation_open(tab->relid, NoLock);
 
+			/*
+			 * A child reached by the recursion need not be on the same side of
+			 * the in-memory temporary catalog as the table being altered.
+			 */
+			BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(rel));
+
 			foreach(lcmd, subcmds)
 				ATExecCmd(wqueue, tab, rel,
 						  castNode(AlterTableCmd, lfirst(lcmd)),
@@ -5720,6 +5750,8 @@ ATRewriteCatalogs(List **wqueue, LOCKMODE lockmode)
 			 */
 			if (pass == AT_PASS_ALTER_TYPE)
 				ATPostAlterTypeCleanup(wqueue, tab, lockmode);
+
+			END_TEMP_TABLE_SCOPE();
 
 			relation_close(rel, NoLock);
 		}
@@ -6162,10 +6194,18 @@ ATRewriteTables(AlterTableStmt *parsetree, List **wqueue, LOCKMODE lockmode)
 	foreach(ltab, *wqueue)
 	{
 		AlteredTableInfo *tab = (AlteredTableInfo *) lfirst(ltab);
+		bool		save_temp_table_scope = temp_table_scope;
 
 		/* Relations without storage may be ignored here */
 		if (!RELKIND_HAS_STORAGE(tab->relkind))
 			continue;
+
+		/*
+		 * By hand rather than with BEGIN_TEMP_TABLE_SCOPE: a 'continue' below
+		 * would skip the restore.
+		 */
+		if (enable_temp_memory_catalog)
+			temp_table_scope = tempcat_relation_is_virtual(tab->relid);
 
 		/*
 		 * AT REPACK may only be combined with AT ALTER RELOPTS when
@@ -6473,6 +6513,8 @@ ATRewriteTables(AlterTableStmt *parsetree, List **wqueue, LOCKMODE lockmode)
 			if (tab->newTableSpace)
 				ATExecSetTableSpace(tab->relid, tab->newTableSpace, lockmode);
 		}
+
+		temp_table_scope = save_temp_table_scope;
 	}
 
 	/*
@@ -7118,6 +7160,37 @@ ATWrongRelkindError(Relation rel, int allowed_targets)
 			 errmsg(msg, RelationGetRelationName(rel))));
 }
 
+static bool
+tempcat_scope_for_rel(Relation rel)
+{
+	return rel->rd_rel->relpersistence == RELPERSISTENCE_TEMP &&
+		tempcat_relation_is_virtual(RelationGetRelid(rel));
+}
+
+/*
+ * Refuse ALTER recursion over another session's temporary dependents:
+ * the recursion cannot see them, let alone reach into their session.
+ * May over-refuse: the registry does not record *why* they are dependent.
+ */
+static void
+tempcat_check_no_temp_dependents(Oid classid, Oid objid, const char *objdesc)
+{
+	ObjectAddress obj;
+	ObjectAddress tempDepender;
+	int			tempDependerPid;
+
+	ObjectAddressSet(obj, classid, objid);
+	if (tempcat_registry_has_dependents(&obj, 0, &tempDepender, &tempDependerPid))
+		ereport(ERROR,
+				(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
+				 errmsg("cannot alter %s because temporary objects in other sessions depend on it",
+						objdesc),
+				 errdetail("%s depends on %s",
+						   getTempObjectDescription(&tempDepender, tempDependerPid),
+						   objdesc),
+				 errhint("Disconnect the session that holds the temporary objects, or drop them in it, and retry.")));
+}
+
 /*
  * ATSimpleRecursion
  *
@@ -7130,6 +7203,11 @@ static void
 ATSimpleRecursion(List **wqueue, Relation rel,
 				  AlterTableCmd *cmd, bool recurse, LOCKMODE lockmode)
 {
+	if (recurse)
+		tempcat_check_no_temp_dependents(RelationRelationId,
+										 RelationGetRelid(rel),
+										 RelationGetRelationName(rel));
+
 	/*
 	 * Propagate to children, if desired and if there are (or might be) any
 	 * children.
@@ -7227,6 +7305,11 @@ ATTypedTableRecursion(List **wqueue, Relation rel, AlterTableCmd *cmd,
 
 	Assert(rel->rd_rel->relkind == RELKIND_COMPOSITE_TYPE);
 
+	/* Typed tables depend on the type, not on the type's relation. */
+	tempcat_check_no_temp_dependents(TypeRelationId,
+									 rel->rd_rel->reltype,
+									 format_type_be(rel->rd_rel->reltype));
+
 	children = find_typed_table_dependencies(rel->rd_rel->reltype,
 											 RelationGetRelationName(rel),
 											 cmd->behavior);
@@ -7274,6 +7357,29 @@ find_composite_type_dependencies(Oid typeOid, Relation origRelation,
 
 	/* since this function recurses, it could be driven to stack overflow */
 	check_stack_depth();
+
+	/*
+	 * Temporary objects of other sessions that use this type have no
+	 * pg_depend rows visible here; their edges are published to the
+	 * shared-memory registry.  The rewrite or check below cannot be
+	 * propagated into another backend's memory.
+	 */
+	{
+		ObjectAddress typeobj;
+		ObjectAddress tempDepender;
+	int			tempDependerPid;
+
+		ObjectAddressSet(typeobj, TypeRelationId, typeOid);
+		if (tempcat_registry_has_dependents(&typeobj, 0, &tempDepender, &tempDependerPid))
+			ereport(ERROR,
+					(errcode(ERRCODE_DEPENDENT_OBJECTS_STILL_EXIST),
+					 errmsg("cannot alter type %s because temporary objects in other sessions depend on it",
+							format_type_be(typeOid)),
+					 errdetail("%s depends on %s",
+							   getTempObjectDescription(&tempDepender, tempDependerPid),
+							   format_type_be(typeOid)),
+					 errhint("Disconnect the session that holds the temporary objects, or drop them in it, and retry.")));
+	}
 
 	/*
 	 * We scan pg_depend to find those things that depend on the given type.
@@ -7427,7 +7533,7 @@ find_typed_table_dependencies(Oid typeOid, const char *typeName, DropBehavior be
 {
 	Relation	classRel;
 	ScanKeyData key[1];
-	TableScanDesc scan;
+	SysScanDesc scan;
 	HeapTuple	tuple;
 	List	   *result = NIL;
 
@@ -7438,9 +7544,12 @@ find_typed_table_dependencies(Oid typeOid, const char *typeName, DropBehavior be
 				BTEqualStrategyNumber, F_OIDEQ,
 				ObjectIdGetDatum(typeOid));
 
-	scan = table_beginscan_catalog(classRel, 1, key);
+	/* Systable scan, so that typed tables in the in-memory catalog are
+	 * seen too: ALTER TYPE must refuse on them like on disk ones. */
+	scan = systable_beginscan(classRel, InvalidOid, false,
+							  NULL, 1, key);
 
-	while ((tuple = heap_getnext(scan, ForwardScanDirection)) != NULL)
+	while ((tuple = systable_getnext(scan)) != NULL)
 	{
 		Form_pg_class classform = (Form_pg_class) GETSTRUCT(tuple);
 
@@ -7454,7 +7563,7 @@ find_typed_table_dependencies(Oid typeOid, const char *typeName, DropBehavior be
 			result = lappend_oid(result, classform->oid);
 	}
 
-	table_endscan(scan);
+	systable_endscan(scan);
 	table_close(classRel, AccessShareLock);
 
 	return result;
@@ -8117,6 +8226,11 @@ ATExecAddColumn(List **wqueue, AlteredTableInfo *tab, Relation rel,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
+	if (!recursing)
+		tempcat_check_no_temp_dependents(RelationRelationId,
+										 RelationGetRelid(rel),
+										 RelationGetRelationName(rel));
+
 	children = find_inheritance_children(RelationGetRelid(rel), lockmode);
 
 	/*
@@ -8164,9 +8278,11 @@ ATExecAddColumn(List **wqueue, AlteredTableInfo *tab, Relation rel,
 		childtab = ATGetQueueEntry(wqueue, childrel);
 
 		/* Recurse to child; return value is ignored */
+		BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 		ATExecAddColumn(wqueue, childtab, childrel,
 						colDef, recurse, true,
 						if_not_exists, lockmode);
+		END_TEMP_TABLE_SCOPE();
 
 		table_close(childrel, NoLock);
 	}
@@ -9733,6 +9849,11 @@ ATExecDropColumn(List **wqueue, Relation rel, const char *colName,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
+	if (!recursing)
+		tempcat_check_no_temp_dependents(RelationRelationId,
+										 RelationGetRelid(rel),
+										 RelationGetRelationName(rel));
+
 	children = find_inheritance_children(RelationGetRelid(rel), lockmode);
 
 	if (children)
@@ -9781,9 +9902,11 @@ ATExecDropColumn(List **wqueue, Relation rel, const char *colName,
 				if (childatt->attinhcount == 1 && !childatt->attislocal)
 				{
 					/* Time to delete this child column, too */
+					BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 					ATExecDropColumn(wqueue, childrel, colName,
 									 behavior, true, true,
 									 false, lockmode, addrs);
+					END_TEMP_TABLE_SCOPE();
 				}
 				else
 				{
@@ -10216,6 +10339,11 @@ ATAddCheckConstraint(List **wqueue, AlteredTableInfo *tab, Relation rel,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
+	if (!recursing)
+		tempcat_check_no_temp_dependents(RelationRelationId,
+										 RelationGetRelid(rel),
+										 RelationGetRelationName(rel));
+
 	children = find_inheritance_children(RelationGetRelid(rel), lockmode);
 
 	/*
@@ -10244,8 +10372,10 @@ ATAddCheckConstraint(List **wqueue, AlteredTableInfo *tab, Relation rel,
 		childtab = ATGetQueueEntry(wqueue, childrel);
 
 		/* Recurse to child */
+		BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 		ATAddCheckConstraint(wqueue, childtab, childrel,
 							 constr, recurse, true, is_readd, lockmode);
+		END_TEMP_TABLE_SCOPE();
 
 		table_close(childrel, NoLock);
 	}
@@ -12084,8 +12214,13 @@ ATExecValidateConstraint(List **wqueue, Relation rel, char *constrName,
 			 * shouldn't try to look for it in the children.
 			 */
 			if (!recursing && !con->connoinherit)
+			{
+				tempcat_check_no_temp_dependents(RelationRelationId,
+												 RelationGetRelid(rel),
+												 RelationGetRelationName(rel));
 				children = find_all_inheritors(RelationGetRelid(rel),
 											   lockmode, NULL);
+			}
 
 			/*
 			 * For CHECK constraints, we must ensure that we only mark the
@@ -12116,8 +12251,10 @@ ATExecValidateConstraint(List **wqueue, Relation rel, char *constrName,
 				/* find_all_inheritors already got lock */
 				childrel = table_open(childoid, NoLock);
 
+				BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 				ATExecValidateConstraint(wqueue, childrel, constrName, false,
 										 true, lockmode);
+				END_TEMP_TABLE_SCOPE();
 				table_close(childrel, NoLock);
 			}
 
@@ -12963,6 +13100,11 @@ ATExecDropConstraint(Relation rel, const char *constrName,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
+	if (!recursing)
+		tempcat_check_no_temp_dependents(RelationRelationId,
+										 RelationGetRelid(rel),
+										 RelationGetRelationName(rel));
+
 	if (!is_no_inherit_constraint)
 		children = find_inheritance_children(RelationGetRelid(rel), lockmode);
 	else
@@ -13036,9 +13178,11 @@ ATExecDropConstraint(Relation rel, const char *constrName,
 			if (con->coninhcount == 1 && !con->conislocal)
 			{
 				/* Time to delete this child constraint, too */
+				BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 				ATExecDropConstraint(childrel, constrName, behavior,
 									 true, true,
 									 false, lockmode);
+				END_TEMP_TABLE_SCOPE();
 			}
 			else
 			{
@@ -13542,6 +13686,11 @@ ATExecAlterColumnType(List **wqueue,
 	ScanKeyData key[3];
 	SysScanDesc scan;
 	HeapTuple	depTup;
+
+	/* This recurses to children on its own; see ATSimpleRecursion(). */
+	tempcat_check_no_temp_dependents(RelationRelationId,
+									 RelationGetRelid(rel),
+									 RelationGetRelationName(rel));
 	ObjectAddress address;
 
 	/*
@@ -21282,6 +21431,15 @@ ATExecAttachPartition(List **wqueue, Relation rel, PartitionCmd *cmd)
 				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
 				 errmsg("cannot attach temporary relation of another session as partition")));
 
+	/* A parent in the in-memory catalog cannot have a partition on disk */
+	if (tempcat_relation_is_virtual(RelationGetRelid(rel)) &&
+		!tempcat_relation_is_virtual(RelationGetRelid(attachrel)))
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("cannot attach a temporary relation kept on disk as partition of temporary relation \"%s\"",
+						RelationGetRelationName(rel)),
+				 errdetail("The partitioned table exists only in the creating session.")));
+
 	/* Check if there are any columns in attachrel that aren't in the parent */
 	tupleDesc = RelationGetDescr(attachrel);
 	natts = tupleDesc->natts;
@@ -21346,7 +21504,9 @@ ATExecAttachPartition(List **wqueue, Relation rel, PartitionCmd *cmd)
 							  cmd->bound);
 
 	/* OK to create inheritance.  Rest of the checks performed there */
+	BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(attachrel));
 	CreateInheritance(attachrel, rel);
+	END_TEMP_TABLE_SCOPE();
 
 	/* Update the pg_class entry. */
 	StorePartitionBound(attachrel, rel, cmd->bound);
