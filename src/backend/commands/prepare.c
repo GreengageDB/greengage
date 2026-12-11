@@ -64,13 +64,7 @@ PrepareQuery(ParseState *pstate, PrepareStmt *stmt,
 	Oid		   *argtypes = NULL;
 	int			nargs;
 	List	   *query_list;
-<<<<<<< HEAD
-	int			i;
-	NodeTag		srctag;  /* GPDB */
-||||||| c4cc2850f4d
-	int			i;
-=======
->>>>>>> 2c7ea57e56c
+	NodeTag		srctag;			/* GGDB */
 
 	/*
 	 * Disallow empty-string statement name (conflicts with protocol-level
@@ -89,6 +83,9 @@ PrepareQuery(ParseState *pstate, PrepareStmt *stmt,
 	rawstmt->stmt = stmt->query;
 	rawstmt->stmt_location = stmt_location;
 	rawstmt->stmt_len = stmt_len;
+
+	/* GGDB: remember original NodeTag for resource queues */
+	srctag = nodeTag(stmt->query);
 
 	/*
 	 * Create the CachedPlanSource before we do parse analysis, since it needs
@@ -123,93 +120,8 @@ PrepareQuery(ParseState *pstate, PrepareStmt *stmt,
 	 * information about unknown parameters to be deduced from context.
 	 * Rewrite the query. The result could be 0, 1, or many queries.
 	 */
-<<<<<<< HEAD
-	query = parse_analyze_varparams(rawstmt, pstate->p_sourcetext,
-									&argtypes, &nargs);
-
-	/*
-	 * Check that all parameter types were determined.
-	 */
-	for (i = 0; i < nargs; i++)
-	{
-		Oid			argtype = argtypes[i];
-
-		if (argtype == InvalidOid || argtype == UNKNOWNOID)
-			ereport(ERROR,
-					(errcode(ERRCODE_INDETERMINATE_DATATYPE),
-					 errmsg("could not determine data type of parameter $%d",
-							i + 1)));
-	}
-
-	/*
-	 * grammar only allows PreparableStmt, so this check should be redundant
-	 */
-	switch (query->commandType)
-	{
-		case CMD_SELECT:
-			srctag = T_SelectStmt;
-			break;
-		case CMD_INSERT:
-			srctag = T_InsertStmt;
-			break;
-		case CMD_UPDATE:
-			srctag = T_UpdateStmt;
-			break;
-		case CMD_DELETE:
-			srctag = T_DeleteStmt;
-			break;
-		default:
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PSTATEMENT_DEFINITION),
-					 errmsg("utility statements cannot be prepared")));
-			srctag = T_Query;	/* keep compiler quiet */
-			break;
-	}
-
-	/* Rewrite the query. The result could be 0, 1, or many queries. */
-	query_list = QueryRewrite(query);
-||||||| c4cc2850f4d
-	query = parse_analyze_varparams(rawstmt, pstate->p_sourcetext,
-									&argtypes, &nargs);
-
-	/*
-	 * Check that all parameter types were determined.
-	 */
-	for (i = 0; i < nargs; i++)
-	{
-		Oid			argtype = argtypes[i];
-
-		if (argtype == InvalidOid || argtype == UNKNOWNOID)
-			ereport(ERROR,
-					(errcode(ERRCODE_INDETERMINATE_DATATYPE),
-					 errmsg("could not determine data type of parameter $%d",
-							i + 1)));
-	}
-
-	/*
-	 * grammar only allows PreparableStmt, so this check should be redundant
-	 */
-	switch (query->commandType)
-	{
-		case CMD_SELECT:
-		case CMD_INSERT:
-		case CMD_UPDATE:
-		case CMD_DELETE:
-			/* OK */
-			break;
-		default:
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PSTATEMENT_DEFINITION),
-					 errmsg("utility statements cannot be prepared")));
-			break;
-	}
-
-	/* Rewrite the query. The result could be 0, 1, or many queries. */
-	query_list = QueryRewrite(query);
-=======
 	query_list = pg_analyze_and_rewrite_varparams(rawstmt, pstate->p_sourcetext,
 												  &argtypes, &nargs, NULL);
->>>>>>> 2c7ea57e56c
 
 	/* Finish filling in the CachedPlanSource */
 	CompleteCachedPlan(plansource,
