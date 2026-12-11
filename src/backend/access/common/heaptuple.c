@@ -1495,13 +1495,25 @@ heap_form_minimal_tuple(TupleDesc tupleDescriptor,
 						Datum *values,
 						bool *isnull)
 {
+	return heap_form_minimal_tuple_extra(tupleDescriptor, values, isnull, 0);
+}
+
+MinimalTuple
+heap_form_minimal_tuple_extra(TupleDesc tupleDescriptor,
+							  Datum *values,
+							  bool *isnull,
+							  Size extra)
+{
 	MinimalTuple tuple;			/* return tuple */
+	char	   *mem;
 	Size		len,
 				data_len;
 	int			hoff;
 	bool		hasnull = false;
 	int			numberOfAttributes = tupleDescriptor->natts;
 	int			i;
+
+	Assert(extra == MAXALIGN(extra));
 
 	if (numberOfAttributes > MaxTupleAttributeNumber)
 		ereport(ERROR,
@@ -1538,7 +1550,9 @@ heap_form_minimal_tuple(TupleDesc tupleDescriptor,
 	/*
 	 * Allocate and zero the space needed.
 	 */
-	tuple = (MinimalTuple) palloc0(len);
+	mem = palloc0(len + extra);
+	memset(mem, 0, extra);
+	tuple = (MinimalTuple) (mem + extra);
 
 	/*
 	 * And fill in the information.
@@ -1576,9 +1590,19 @@ heap_free_minimal_tuple(MinimalTuple mtup)
 MinimalTuple
 heap_copy_minimal_tuple(MinimalTuple mtup)
 {
-	MinimalTuple result;
+	return heap_copy_minimal_tuple_extra(mtup, 0);
+}
 
-	result = (MinimalTuple) palloc(mtup->t_len);
+MinimalTuple
+heap_copy_minimal_tuple_extra(MinimalTuple mtup, Size extra)
+{
+	MinimalTuple result;
+	char	   *mem;
+
+	Assert(extra == MAXALIGN(extra));
+	mem = palloc(mtup->t_len + extra);
+	memset(mem, 0, extra);
+	result = (MinimalTuple) (mem + extra);
 	memcpy(result, mtup, mtup->t_len);
 	return result;
 }
@@ -1617,13 +1641,24 @@ heap_tuple_from_minimal_tuple(MinimalTuple mtup)
 MinimalTuple
 minimal_tuple_from_heap_tuple(HeapTuple htup)
 {
+	return minimal_tuple_from_heap_tuple_extra(htup, 0);
+}
+
+MinimalTuple
+minimal_tuple_from_heap_tuple_extra(HeapTuple htup, Size extra)
+{
 	MinimalTuple result;
+	char	   *mem;
 	uint32		len;
 
+	Assert(extra == MAXALIGN(extra));
 	Assert(htup->t_len > MINIMAL_TUPLE_OFFSET);
 	len = htup->t_len - MINIMAL_TUPLE_OFFSET;
-	result = (MinimalTuple) palloc(len);
+	mem = palloc(len + extra);
+	memset(mem, 0, extra);
+	result = (MinimalTuple) (mem + extra);
 	memcpy(result, (char *) htup->t_data + MINIMAL_TUPLE_OFFSET, len);
+
 	result->t_len = len;
 	return result;
 }
