@@ -11261,7 +11261,10 @@
   proname => 'binary_upgrade_set_missing_value', provolatile => 'v',
   proparallel => 'u', prorettype => 'void', proargtypes => 'oid text text',
   prosrc => 'binary_upgrade_set_missing_value' },
-<<<<<<< HEAD
+{ oid => '4548', descr => 'for use by pg_upgrade',
+  proname => 'binary_upgrade_set_next_pg_tablespace_oid', provolatile => 'v',
+  proparallel => 'u', prorettype => 'void', proargtypes => 'oid text',
+  prosrc => 'binary_upgrade_set_next_pg_tablespace_oid' },
 { oid => '7178', descr => 'for use by pg_upgrade',
   proname => 'binary_upgrade_set_preassigned_oids', provolatile => 'v',
   proparallel => 'u', prorettype => 'void', proargtypes => '_oid',
@@ -11270,25 +11273,6 @@
   proname => 'binary_upgrade_set_next_pg_namespace_oid', provolatile => 'v',
   proparallel => 'u', prorettype => 'void', proargtypes => 'oid text',
   prosrc => 'binary_upgrade_set_next_pg_namespace_oid' },
-||||||| c4cc2850f4d
-=======
-{ oid => '4545', descr => 'for use by pg_upgrade',
-  proname => 'binary_upgrade_set_next_heap_relfilenode', provolatile => 'v',
-  proparallel => 'u', prorettype => 'void', proargtypes => 'oid',
-  prosrc => 'binary_upgrade_set_next_heap_relfilenode' },
-{ oid => '4546', descr => 'for use by pg_upgrade',
-  proname => 'binary_upgrade_set_next_index_relfilenode', provolatile => 'v',
-  proparallel => 'u', prorettype => 'void', proargtypes => 'oid',
-  prosrc => 'binary_upgrade_set_next_index_relfilenode' },
-{ oid => '4547', descr => 'for use by pg_upgrade',
-  proname => 'binary_upgrade_set_next_toast_relfilenode', provolatile => 'v',
-  proparallel => 'u', prorettype => 'void', proargtypes => 'oid',
-  prosrc => 'binary_upgrade_set_next_toast_relfilenode' },
-{ oid => '4548', descr => 'for use by pg_upgrade',
-  proname => 'binary_upgrade_set_next_pg_tablespace_oid', provolatile => 'v',
-  proparallel => 'u', prorettype => 'void', proargtypes => 'oid',
-  prosrc => 'binary_upgrade_set_next_pg_tablespace_oid' },
->>>>>>> 2c7ea57e56c
 
 # conversion functions
 { oid => '4302',
