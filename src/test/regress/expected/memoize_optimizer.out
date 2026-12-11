@@ -94,13 +94,14 @@ WHERE t1.unique1 < 1000;
   1000 | 9.5000000000000000
 (1 row)
 
--- Reduce work_mem so that we see some cache evictions.  Memoize sizes its
--- cache from get_hash_memory_limit() (work_mem * hash_mem_multiplier), so
--- work_mem is the knob here, not statement_mem.  GPDB note: the eviction
+-- Reduce work_mem and hash_mem_multiplier so that we see some cache evictions.
+-- Memoize sizes its cache from get_hash_memory_limit() (work_mem * hash_mem_multiplier),
+-- so work_mem is the knob here, not statement_mem.  GPDB note: the eviction
 -- counters are computed on the segments and not sent to the QD, so we can
 -- only check the plan shape here, not the Hits/Misses/Evictions line.
 SET work_mem TO '64kB';
 WARNING:  "work_mem": setting is deprecated, and may be removed in a future release.
+SET hash_mem_multiplier TO 1.0;
 SET enable_mergejoin TO off;
 -- GPDB: also disable sort, otherwise a distributed Merge Join is chosen over the
 -- Nested Loop + Memoize plan this test needs.
@@ -250,6 +251,7 @@ RESET enable_seqscan;
 RESET enable_mergejoin;
 RESET work_mem;
 WARNING:  "work_mem": setting is deprecated, and may be removed in a future release.
+RESET hash_mem_multiplier;
 -- Test Memoize plans.  GPDB has no intra-segment parallel workers, so
 -- upstream's "parallel plan" is just the ordinary distributed plan here.  We
 -- keep enable_hashjoin/enable_bitmapscan off (see above) so the planner sticks
