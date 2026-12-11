@@ -3719,6 +3719,22 @@ _outCreateExternalStmt(StringInfo str, const CreateExternalStmt *node)
 	WRITE_NODE_FIELD(distributedBy);
 }
 
+/*
+ * GpPolicy is reachable from a PlannedStmt (intoPolicy) and from an
+ * AlterTableCmd, so Debug_print_plan and friends can be asked to print one.
+ */
+static void
+_outGpPolicy(StringInfo str, const GpPolicy *node)
+{
+	WRITE_NODE_TYPE("GPPOLICY");
+
+	WRITE_ENUM_FIELD(ptype, GpPolicyType);
+	WRITE_INT_FIELD(numsegments);
+	WRITE_INT_FIELD(nattrs);
+	WRITE_ATTRNUMBER_ARRAY(attrs, node->nattrs);
+	WRITE_OID_ARRAY(opclasses, node->nattrs);
+}
+
 static void
 _outDistributedBy(StringInfo str, const DistributedBy *node)
 {
@@ -6760,6 +6776,9 @@ outNode(StringInfo str, const void *obj)
 				break;
 			case T_CreateExternalStmt:
 				_outCreateExternalStmt(str, obj);
+				break;
+			case T_GpPolicy:
+				_outGpPolicy(str, obj);
 				break;
 			case T_DistributedBy:
 				_outDistributedBy(str, obj);
