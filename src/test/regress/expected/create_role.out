@@ -58,6 +58,7 @@ CREATE TABLE tenant_table (i integer);
 CREATE INDEX tenant_idx ON tenant_table(i);
 CREATE VIEW tenant_view AS SELECT * FROM pg_catalog.pg_class;
 REVOKE ALL PRIVILEGES ON tenant_table FROM PUBLIC;
+NOTICE:  no privileges could be revoked
 -- fail, these objects belonging to regress_tenant
 SET SESSION AUTHORIZATION regress_createrole;
 DROP INDEX tenant_idx;
