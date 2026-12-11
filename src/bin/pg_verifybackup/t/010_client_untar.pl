@@ -74,9 +74,12 @@ for my $tc (@test_configuration)
 		    || $tc->{'decompress_program'} eq '');
 
 		# Take a client-side backup.
+		#
+		# GGDB: pg_basebackup requires '--target-gp-dbid' flag.
 		my @backup      = (
 			'pg_basebackup', '-D', $backup_path,
-			'-Xfetch', '--no-sync', '-cfast', '-Ft');
+			'-Xfetch', '--no-sync', '-cfast', '-Ft',
+			'--target-gp-dbid', '1');
 		push @backup, @{$tc->{'backup_flags'}};
 		my $backup_stdout = '';
 		my $backup_stderr = '';

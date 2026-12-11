@@ -7,13 +7,7 @@ use File::Basename qw(basename dirname);
 use File::Path qw(rmtree);
 use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
-<<<<<<< HEAD
-use Test::More tests => 115 + 15;
-||||||| c4cc2850f4d
-use Test::More tests => 115;
-=======
 use Test::More;
->>>>>>> 2c7ea57e56c
 
 program_help_ok('pg_basebackup');
 program_version_ok('pg_basebackup');
@@ -27,8 +21,11 @@ my $node = PostgreSQL::Test::Cluster->new('main');
 # to keep test times reasonable. Using @pg_basebackup_defs as the first
 # element of the array passed to IPC::Run interpolate the array (as it is
 # not a reference to an array)...
-my @pg_basebackup_defs = ('pg_basebackup', '--no-sync', '-cfast');
-
+#
+# GGDB: also add '--target-gp-dbid' flag here to avoid repetition. Thought there
+# are some other tests where it is hardcoded.
+my @pg_basebackup_defs = ('pg_basebackup', '--no-sync', '-cfast',
+		'--target-gp-dbid', '123');
 
 # Set umask so test directories and files are created with default permissions
 umask(0077);
@@ -44,11 +41,13 @@ $node->command_fails(['pg_basebackup', '--target-gp-dbid', '123'],
 
 # Sanity checks for options
 $node->command_fails_like(
-	[ 'pg_basebackup', '-D', "$tempdir/backup", '--compress', 'none:1' ],
+	[ 'pg_basebackup', '-D', "$tempdir/backup", '--compress', 'none:1',
+	  '--target-gp-dbid', '123' ],
 	qr/\Qcompression algorithm "none" does not accept a compression level/,
 	'failure if method "none" specified with compression level');
 $node->command_fails_like(
-	[ 'pg_basebackup', '-D', "$tempdir/backup", '--compress', 'none+' ],
+	[ 'pg_basebackup', '-D', "$tempdir/backup", '--compress', 'none+',
+	  '--target-gp-dbid', '123' ],
 	qr/\Qunrecognized compression algorithm "none+"/,
 	'failure on incorrect separator to define compression level');
 
@@ -67,13 +66,7 @@ command_fails(['pg_basebackup', '-D', "$tempdir/backup" ],
 	'pg_basebackup fails without specifiying the target greenplum db id');
 
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backup", '--target-gp-dbid', '123' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup" ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup fails because of WAL configuration');
 
 ok(!-d "$tempdir/backup", 'backup directory was cleaned up');
@@ -156,12 +149,14 @@ for my $cft (@compression_failure_tests)
 	my $cfail = quotemeta($client_fails . $cft->[1]);
 	my $sfail = quotemeta($server_fails . $cft->[1]);
 	$node->command_fails_like(
-		[ 'pg_basebackup', '-D', "$tempdir/backup", '--compress', $cft->[0] ],
+		[ 'pg_basebackup', '-D', "$tempdir/backup", '--compress', $cft->[0],
+		  '--target-gp-dbid', '123' ],
 		qr/$cfail/,
 		'client '. $cft->[2]);
 	$node->command_fails_like(
 		[ 'pg_basebackup', '-D', "$tempdir/backup", '--compress',
-		   'server-' . $cft->[0] ],
+		   'server-' . $cft->[0],
+		   '--target-gp-dbid', '123' ],
 		qr/$sfail/,
 		'server ' . $cft->[2]);
 }
@@ -195,6 +190,8 @@ ok(-f "$pgdata/$baseUnloggedPath",        'unlogged main fork in base');
 my $postgresOid = $node->safe_psql('postgres',
 	q{select oid from pg_database where datname = 'postgres'});
 
+# GGDB: Greengage chooses filenames for temporary relations differently,
+# see GetRelationPath()
 my @tempRelationFiles =
   qw(t_999 t_999.1 t_9999_vm t_99999_vm.1);
 
@@ -204,13 +201,7 @@ foreach my $filename (@tempRelationFiles)
 }
 
 # Run base backup.
-<<<<<<< HEAD
-$node->command_ok([ 'pg_basebackup', '-D', "$tempdir/backup", '-X', 'none', '--target-gp-dbid', '123', '--no-verify-checksums' ],
-||||||| c4cc2850f4d
-$node->command_ok([ 'pg_basebackup', '-D', "$tempdir/backup", '-X', 'none' ],
-=======
 $node->command_ok([ @pg_basebackup_defs, '-D', "$tempdir/backup", '-X', 'none' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup runs');
 ok(-f "$tempdir/backup/PG_VERSION",      'backup was created');
 ok(-f "$tempdir/backup/backup_manifest", 'backup manifest included');
@@ -274,20 +265,9 @@ unlink("$pgdata/backup_label")
 
 $node->command_ok(
 	[
-<<<<<<< HEAD
-		'pg_basebackup',    '-D',
-		"$tempdir/backup2", '--no-manifest',
-		'--waldir',         "$tempdir/xlog2",
-		'--target-gp-dbid', '123'
-||||||| c4cc2850f4d
-		'pg_basebackup',    '-D',
-		"$tempdir/backup2", '--no-manifest',
-		'--waldir',         "$tempdir/xlog2"
-=======
 		@pg_basebackup_defs, '-D',
 		"$tempdir/backup2",  '--no-manifest',
 		'--waldir',          "$tempdir/xlog2"
->>>>>>> 2c7ea57e56c
 	],
 	'separate xlog directory');
 ok(-f "$tempdir/backup2/PG_VERSION",       'backup was created');
@@ -296,75 +276,31 @@ ok(-d "$tempdir/xlog2/",                   'xlog directory was created');
 rmtree("$tempdir/backup2");
 rmtree("$tempdir/xlog2");
 
-<<<<<<< HEAD
-$node->command_ok([ 'pg_basebackup', '-D', "$tempdir/tarbackup", '--target-gp-dbid', '123', , '-Ft' ],
-||||||| c4cc2850f4d
-$node->command_ok([ 'pg_basebackup', '-D', "$tempdir/tarbackup", '-Ft' ],
-=======
 $node->command_ok([ @pg_basebackup_defs, '-D', "$tempdir/tarbackup", '-Ft' ],
->>>>>>> 2c7ea57e56c
 	'tar format');
 ok(-f "$tempdir/tarbackup/base.tar", 'backup tar was created');
 rmtree("$tempdir/tarbackup");
 
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '--target-gp-dbid', '123', '-Fp', "-T=/foo" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '-Fp', "-T=/foo" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_foo", '-Fp', "-T=/foo" ],
->>>>>>> 2c7ea57e56c
 	'-T with empty old directory fails');
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '--target-gp-dbid', '123', '-Fp', "-T/foo=" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '-Fp', "-T/foo=" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_foo", '-Fp', "-T/foo=" ],
->>>>>>> 2c7ea57e56c
 	'-T with empty new directory fails');
 $node->command_fails(
 	[
-<<<<<<< HEAD
-		'pg_basebackup', '-D', "$tempdir/backup_foo", '-Fp',
-		"-T/foo=/bar=/baz", '--target-gp-dbid', '123'
-||||||| c4cc2850f4d
-		'pg_basebackup', '-D', "$tempdir/backup_foo", '-Fp',
-		"-T/foo=/bar=/baz"
-=======
 		@pg_basebackup_defs, '-D', "$tempdir/backup_foo", '-Fp',
 		"-T/foo=/bar=/baz"
->>>>>>> 2c7ea57e56c
 	],
 	'-T with multiple = fails');
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '--target-gp-dbid', '123', '-Fp', "-Tfoo=/bar" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '-Fp', "-Tfoo=/bar" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_foo", '-Fp', "-Tfoo=/bar" ],
->>>>>>> 2c7ea57e56c
 	'-T with old directory not absolute fails');
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '--target-gp-dbid', '123', '-Fp', "-T/foo=bar" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '-Fp', "-T/foo=bar" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_foo", '-Fp', "-T/foo=bar" ],
->>>>>>> 2c7ea57e56c
 	'-T with new directory not absolute fails');
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '--target-gp-dbid', '123', '-Fp', "-Tfoo" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_foo", '-Fp', "-Tfoo" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_foo", '-Fp', "-Tfoo" ],
->>>>>>> 2c7ea57e56c
 	'-T with invalid format fails');
 
 # Tar format doesn't support filenames longer than 100 bytes.
@@ -375,13 +311,7 @@ open my $file, '>', "$superlongpath"
   or die "unable to create file $superlongpath";
 close $file;
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/tarbackup_l1", '--target-gp-dbid', '123', '-Ft' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/tarbackup_l1", '-Ft' ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/tarbackup_l1", '-Ft' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup tar with long name fails');
 unlink "$pgdata/$superlongname";
 
@@ -483,7 +413,10 @@ ok(-f "$pgdata/$tblspc1UnloggedPath", 'unlogged main fork in tablespace');
 
 # Create files that look like temporary relations to ensure they are ignored
 # in a tablespace.
-@tempRelationFiles = qw(t888_888 t888888_888888_vm.1);
+#
+# GGDB: Greengage chooses filenames for temporary relations differently,
+# see GetRelationPath()
+@tempRelationFiles = qw(t_888 t_888888_vm.1);
 my $tblSpc1Id = basename(
 	dirname(
 		dirname(
@@ -493,46 +426,23 @@ my $tblSpc1Id = basename(
 foreach my $filename (@tempRelationFiles)
 {
 	append_to_file(
-<<<<<<< HEAD
-		"$shorter_tempdir/tblspc1/$node_dbid/$tblSpc1Id/$postgresOid/$filename",
-||||||| c4cc2850f4d
-		"$shorter_tempdir/tblspc1/$tblSpc1Id/$postgresOid/$filename",
-=======
-		"$real_sys_tempdir/tblspc1/$tblSpc1Id/$postgresOid/$filename",
->>>>>>> 2c7ea57e56c
+		"$real_sys_tempdir/tblspc1/$node_dbid/$tblSpc1Id/$postgresOid/$filename",
 		'TEMP_RELATION');
 }
 
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backup1", '-Fp',
-	  '--target-gp-dbid', '-1'
+	[
+		@pg_basebackup_defs, '-D', "$tempdir/backup1", '-Fp',
+		'--target-gp-dbid', $node_dbid
 	],
-	'plain format with tablespaces fails without tablespace mapping and target-gp-dbid as the test server dbid');
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup1", '-Fp' ],
 	'plain format with tablespaces fails without tablespace mapping');
-=======
-	[ @pg_basebackup_defs, '-D', "$tempdir/backup1", '-Fp' ],
-	'plain format with tablespaces fails without tablespace mapping');
->>>>>>> 2c7ea57e56c
 
 $node->command_ok(
 	[
-<<<<<<< HEAD
-		'pg_basebackup',    '-D',
-		"$tempdir/backup1", '-Fp',
-		'--target-gp-dbid', '1',
-		"-T$realTsDir=$real_tempdir/tbackup/tblspc1"
-||||||| c4cc2850f4d
-		'pg_basebackup',    '-D',
-		"$tempdir/backup1", '-Fp',
-		"-T$realTsDir=$real_tempdir/tbackup/tblspc1"
-=======
 		@pg_basebackup_defs, '-D',
 		"$tempdir/backup1",  '-Fp',
 		"-T$realTsDir=$tempdir/tbackup/tblspc1",
->>>>>>> 2c7ea57e56c
+		'--target-gp-dbid', $node_dbid,
 	],
 	'plain format with tablespaces succeeds with tablespace mapping');
 ok(-d "$tempdir/tbackup/tblspc1", 'tablespace was relocated');
@@ -547,7 +457,7 @@ SKIP:
 	ok( (   grep {
 				-l "$tempdir/backup1/pg_tblspc/$_"
 				  and readlink "$tempdir/backup1/pg_tblspc/$_" eq
-				  "$tempdir/tbackup/tblspc1/1"
+				  "$tempdir/tbackup/tblspc1/$node_dbid"
 			} readdir($dh)),
 		"tablespace symlink was updated");
 	closedir $dh;
@@ -567,28 +477,20 @@ SKIP:
 my ($tblspc1UnloggedBackupPath) =
   $tblspc1UnloggedPath =~ /[^\/]*\/[^\/]*\/[^\/]*$/g;
 
-ok(-f "$tempdir/tbackup/tblspc1/1/${tblspc1UnloggedBackupPath}_init",
+ok(-f "$tempdir/tbackup/tblspc1/$node_dbid/${tblspc1UnloggedBackupPath}_init",
 	'unlogged init fork in tablespace backup');
-ok(!-f "$tempdir/tbackup/tblspc1/1/$tblspc1UnloggedBackupPath",
+ok(!-f "$tempdir/tbackup/tblspc1/$node_dbid/$tblspc1UnloggedBackupPath",
 	'unlogged main fork not in tablespace backup');
 
 # Temp relations should not be copied.
 foreach my $filename (@tempRelationFiles)
 {
-	# GPDB_14_MERGE_FIXME: File is copied, but should not be copied at previous execution pg_basebackup
-	# Add "!" before "-f" to get correct check
-	ok( -f "$tempdir/tbackup/tblspc1/1/$tblSpc1Id/$postgresOid/$filename",
+	ok(!-f "$tempdir/tbackup/tblspc1/$node_dbid/$tblSpc1Id/$postgresOid/$filename",
 		"[tblspc1]/$tblSpc1Id/$postgresOid/$filename not copied");
 
 	# Also remove temp relation files or tablespace drop will fail.
 	my $filepath =
-<<<<<<< HEAD
-	  "$shorter_tempdir/tblspc1/$node_dbid/$tblSpc1Id/$postgresOid/$filename";
-||||||| c4cc2850f4d
-	  "$shorter_tempdir/tblspc1/$tblSpc1Id/$postgresOid/$filename";
-=======
-	  "$real_sys_tempdir/tblspc1/$tblSpc1Id/$postgresOid/$filename";
->>>>>>> 2c7ea57e56c
+	  "$real_sys_tempdir/tblspc1/$node_dbid/$tblSpc1Id/$postgresOid/$filename";
 
 	unlink($filepath)
 	  or BAIL_OUT("unable to unlink $filepath");
@@ -608,20 +510,9 @@ $node->safe_psql('postgres',
 $realTsDir =~ s/=/\\=/;
 $node->command_ok(
 	[
-<<<<<<< HEAD
-		'pg_basebackup',    '-D',
-		"$tempdir/backup3", 
-		'--target-gp-dbid', '123', '-Fp',
-		"-T$realTsDir=$real_tempdir/tbackup/tbl\\=spc2"
-||||||| c4cc2850f4d
-		'pg_basebackup',    '-D',
-		"$tempdir/backup3", '-Fp',
-		"-T$realTsDir=$real_tempdir/tbackup/tbl\\=spc2"
-=======
 		@pg_basebackup_defs, '-D',
 		"$tempdir/backup3",  '-Fp',
 		"-T$realTsDir=$tempdir/tbackup/tbl\\=spc2",
->>>>>>> 2c7ea57e56c
 	],
 	'mapping tablespace with = sign in path');
 ok(-d "$tempdir/tbackup/tbl=spc2", 'tablespace with = sign was relocated');
@@ -632,25 +523,16 @@ mkdir "$tempdir/$superlongname";
 $realTsDir = "$real_sys_tempdir/$superlongname";
 $node->safe_psql('postgres',
 	"CREATE TABLESPACE tblspc3 LOCATION '$realTsDir';");
-<<<<<<< HEAD
 $node->command_ok(
-	[ 'pg_basebackup', '-D', "$tempdir/tarbackup_l3", '--no-estimate-size', '--target-gp-dbid', '123', '-Ft' ],
-||||||| c4cc2850f4d
-$node->command_ok([ 'pg_basebackup', '-D', "$tempdir/tarbackup_l3", '-Ft' ],
-=======
-$node->command_ok([ @pg_basebackup_defs, '-D', "$tempdir/tarbackup_l3", '-Ft' ],
->>>>>>> 2c7ea57e56c
+	[
+		@pg_basebackup_defs, '-D', "$tempdir/tarbackup_l3", '-Ft',
+		'--no-estimate-size'
+	],
 	'pg_basebackup tar with long symlink target');
 $node->safe_psql('postgres', "DROP TABLESPACE tblspc3;");
 rmtree("$tempdir/tarbackup_l3");
 
-<<<<<<< HEAD
-$node->command_ok([ 'pg_basebackup', '-D', "$tempdir/backupR", '--target-gp-dbid', '123', '-R' ],
-||||||| c4cc2850f4d
-$node->command_ok([ 'pg_basebackup', '-D', "$tempdir/backupR", '-R' ],
-=======
 $node->command_ok([ @pg_basebackup_defs, '-D', "$tempdir/backupR", '-R' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup -R runs');
 ok(-f "$tempdir/backupR/postgresql.auto.conf", 'postgresql.auto.conf exists');
 ok(-f "$tempdir/backupR/standby.signal",       'standby.signal was created');
@@ -664,63 +546,32 @@ like(
 	'postgresql.auto.conf sets primary_conninfo');
 
 $node->command_ok(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backupxd", '--target-gp-dbid', '123' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backupxd" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backupxd" ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup runs in default xlog mode');
 ok(grep(/^[0-9A-F]{24}$/, slurp_dir("$tempdir/backupxd/pg_wal")),
 	'WAL files copied');
 rmtree("$tempdir/backupxd");
 
 $node->command_ok(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backupxf", '--target-gp-dbid', '123', '-X', 'fetch' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backupxf", '-X', 'fetch' ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backupxf", '-X', 'fetch' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup -X fetch runs');
 ok(grep(/^[0-9A-F]{24}$/, slurp_dir("$tempdir/backupxf/pg_wal")),
 	'WAL files copied');
 rmtree("$tempdir/backupxf");
 $node->command_ok(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backupxs", '--target-gp-dbid', '123', '-X', 'stream' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backupxs", '-X', 'stream' ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backupxs", '-X', 'stream' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup -X stream runs');
 ok(grep(/^[0-9A-F]{24}$/, slurp_dir("$tempdir/backupxs/pg_wal")),
 	'WAL files copied');
 rmtree("$tempdir/backupxs");
 $node->command_ok(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '-D', "$tempdir/backupxst", '--target-gp-dbid', '123', '-X', 'stream', '-Ft' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backupxst", '-X', 'stream', '-Ft' ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backupxst", '-X', 'stream', '-Ft' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup -X stream runs in tar mode');
 ok(-f "$tempdir/backupxst/pg_wal.tar", "tar file was created");
 rmtree("$tempdir/backupxst");
 $node->command_ok(
 	[
-<<<<<<< HEAD
-		'pg_basebackup', '--target-gp-dbid', '123',
-        '-D',
-||||||| c4cc2850f4d
-		'pg_basebackup',         '-D',
-=======
 		@pg_basebackup_defs,     '-D',
->>>>>>> 2c7ea57e56c
 		"$tempdir/backupnoslot", '-X',
 		'stream',                '--no-slot'
 	],
@@ -770,14 +621,7 @@ rmtree("$tempdir/backuponserver");
 
 $node->command_fails(
 	[
-<<<<<<< HEAD
-		'pg_basebackup', '--target-gp-dbid', '123',
-        '-D',
-||||||| c4cc2850f4d
-		'pg_basebackup',             '-D',
-=======
 		@pg_basebackup_defs,         '-D',
->>>>>>> 2c7ea57e56c
 		"$tempdir/backupxs_sl_fail", '-X',
 		'stream',                    '-S',
 		'slot0'
@@ -785,23 +629,11 @@ $node->command_fails(
 	'pg_basebackup fails with nonexistent replication slot');
 
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '--target-gp-dbid', '123', '-D', "$tempdir/backupxs_slot", '-C' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backupxs_slot", '-C' ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backupxs_slot", '-C' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup -C fails without slot name');
 
 $node->command_fails(
 	[
-<<<<<<< HEAD
-		'pg_basebackup', '--target-gp-dbid', '123',
-        '-D',
-||||||| c4cc2850f4d
-		'pg_basebackup',          '-D',
-=======
 		@pg_basebackup_defs,      '-D',
 		"$tempdir/backupxs_slot", '-C',
 		'-S',                     'slot0',
@@ -833,7 +665,6 @@ $node->command_fails(
 $node->command_fails(
 	[
 		@pg_basebackup_defs,      '-D',
->>>>>>> 2c7ea57e56c
 		"$tempdir/backupxs_slot", '-C',
 		'-S',                     'slot0',
 		'--no-slot'
@@ -841,13 +672,7 @@ $node->command_fails(
 	'pg_basebackup fails with -C -S --no-slot');
 
 $node->command_ok(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '--target-gp-dbid', '123', '-D', "$tempdir/backupxs_slot", '-C', '-S', 'slot0' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backupxs_slot", '-C', '-S', 'slot0' ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backupxs_slot", '-C', '-S', 'slot0' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup -C runs');
 rmtree("$tempdir/backupxs_slot");
 
@@ -866,13 +691,10 @@ isnt(
 	'restart LSN of new slot is not null');
 
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '--target-gp-dbid', '123', '-D', "$tempdir/backupxs_slot1", '-v', '-C', '-S', 'slot0' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backupxs_slot1", '-C', '-S', 'slot0' ],
-=======
-	[ @pg_basebackup_defs, '-D', "$tempdir/backupxs_slot1", '-C', '-S', 'slot0' ],
->>>>>>> 2c7ea57e56c
+	[
+		@pg_basebackup_defs, '-D', "$tempdir/backupxs_slot1", '-C',
+		'-S', 'slot0', '-v'
+	],
 	'pg_basebackup fails with -C -S and a previously existing slot');
 
 $node->safe_psql('postgres',
@@ -882,26 +704,12 @@ my $lsn = $node->safe_psql('postgres',
 );
 is($lsn, '', 'restart LSN of new slot is null');
 $node->command_fails(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '--target-gp-dbid', '123', '-D', "$tempdir/fail", '-S', 'slot1', '-X', 'none' ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/fail", '-S', 'slot1', '-X', 'none' ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/fail", '-S', 'slot1', '-X', 'none' ],
->>>>>>> 2c7ea57e56c
 	'pg_basebackup with replication slot fails without WAL streaming');
 $node->command_ok(
 	[
-<<<<<<< HEAD
-		'pg_basebackup', '-D', "$tempdir/backupxs_sl", '--target-gp-dbid', '123', '-X',
-		'stream',        '-S', 'slot1'
-||||||| c4cc2850f4d
-		'pg_basebackup', '-D', "$tempdir/backupxs_sl", '-X',
-		'stream',        '-S', 'slot1'
-=======
 		@pg_basebackup_defs, '-D', "$tempdir/backupxs_sl", '-X',
 		'stream',            '-S', 'slot1'
->>>>>>> 2c7ea57e56c
 	],
 	'pg_basebackup -X stream with replication slot runs');
 $lsn = $node->safe_psql('postgres',
@@ -912,17 +720,8 @@ rmtree("$tempdir/backupxs_sl");
 
 $node->command_ok(
 	[
-<<<<<<< HEAD
-		'pg_basebackup', '--target-gp-dbid', '123',
-        '-D', "$tempdir/backupxs_sl_R", '-X',
-		'stream',        '-S', 'slot1',                  '-R'
-||||||| c4cc2850f4d
-		'pg_basebackup', '-D', "$tempdir/backupxs_sl_R", '-X',
-		'stream',        '-S', 'slot1',                  '-R'
-=======
 		@pg_basebackup_defs, '-D', "$tempdir/backupxs_sl_R", '-X',
 		'stream',            '-S', 'slot1',                  '-R',
->>>>>>> 2c7ea57e56c
 	],
 	'pg_basebackup with replication slot and -R runs');
 like(
@@ -946,34 +745,12 @@ my $file_corrupt2 = $node->safe_psql('postgres',
 my $block_size = $node->safe_psql('postgres', 'SHOW block_size;');
 
 # induce corruption
-<<<<<<< HEAD
-system_or_bail 'pg_ctl', '-D', $pgdata, 'stop';
-open $file, '+<', "$pgdata/$file_corrupt1";
-seek($file, $pageheader_size, SEEK_SET);
-syswrite($file, "\0\0\0\0\0\0\0\0\0");
-close $file;
-system_or_bail 'pg_ctl', '-o', '-c gp_role=utility --gp_dbid=1 --gp_contentid=-1', '-D', $pgdata, 'start';
-||||||| c4cc2850f4d
-system_or_bail 'pg_ctl', '-D', $pgdata, 'stop';
-open $file, '+<', "$pgdata/$file_corrupt1";
-seek($file, $pageheader_size, SEEK_SET);
-syswrite($file, "\0\0\0\0\0\0\0\0\0");
-close $file;
-system_or_bail 'pg_ctl', '-D', $pgdata, 'start';
-=======
 $node->stop;
 $node->corrupt_page_checksum($file_corrupt1, 0);
 $node->start;
->>>>>>> 2c7ea57e56c
 
 $node->command_checks_all(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '--target-gp-dbid', '123', '-D', "$tempdir/backup_corrupt" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_corrupt" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_corrupt" ],
->>>>>>> 2c7ea57e56c
 	1,
 	[qr{^$}],
 	[qr/^WARNING.*checksum verification failed/s],
@@ -986,24 +763,10 @@ for my $i (1 .. 5)
 {
 	$node->corrupt_page_checksum($file_corrupt1, $i * $block_size);
 }
-<<<<<<< HEAD
-close $file;
-system_or_bail 'pg_ctl', '-o', '-c gp_role=utility --gp_dbid=1 --gp_contentid=-1', '-D', $pgdata, 'start';
-||||||| c4cc2850f4d
-close $file;
-system_or_bail 'pg_ctl', '-D', $pgdata, 'start';
-=======
 $node->start;
->>>>>>> 2c7ea57e56c
 
 $node->command_checks_all(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '--target-gp-dbid', '123', '-D', "$tempdir/backup_corrupt2" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_corrupt2" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_corrupt2" ],
->>>>>>> 2c7ea57e56c
 	1,
 	[qr{^$}],
 	[qr/^WARNING.*further.*failures.*will.not.be.reported/s],
@@ -1011,34 +774,12 @@ $node->command_checks_all(
 rmtree("$tempdir/backup_corrupt2");
 
 # induce corruption in a second file
-<<<<<<< HEAD
-system_or_bail 'pg_ctl', '-D', $pgdata, 'stop';
-open $file, '+<', "$pgdata/$file_corrupt2";
-seek($file, $pageheader_size, SEEK_SET);
-syswrite($file, "\0\0\0\0\0\0\0\0\0");
-close $file;
-system_or_bail 'pg_ctl', '-o', '-c gp_role=utility --gp_dbid=1 --gp_contentid=-1', '-D', $pgdata, 'start';
-||||||| c4cc2850f4d
-system_or_bail 'pg_ctl', '-D', $pgdata, 'stop';
-open $file, '+<', "$pgdata/$file_corrupt2";
-seek($file, $pageheader_size, SEEK_SET);
-syswrite($file, "\0\0\0\0\0\0\0\0\0");
-close $file;
-system_or_bail 'pg_ctl', '-D', $pgdata, 'start';
-=======
 $node->stop;
 $node->corrupt_page_checksum($file_corrupt2, 0);
 $node->start;
->>>>>>> 2c7ea57e56c
 
 $node->command_checks_all(
-<<<<<<< HEAD
-	[ 'pg_basebackup', '--target-gp-dbid', '123', '-D', "$tempdir/backup_corrupt3" ],
-||||||| c4cc2850f4d
-	[ 'pg_basebackup', '-D', "$tempdir/backup_corrupt3" ],
-=======
 	[ @pg_basebackup_defs, '-D', "$tempdir/backup_corrupt3" ],
->>>>>>> 2c7ea57e56c
 	1,
 	[qr{^$}],
 	[qr/^WARNING.*7 total checksum verification failures/s],
@@ -1048,16 +789,8 @@ rmtree("$tempdir/backup_corrupt3");
 # do not verify checksums, should return ok
 $node->command_ok(
 	[
-<<<<<<< HEAD
-		'pg_basebackup', '--target-gp-dbid', '123',            '-D',
-		"$tempdir/backup_corrupt4", '--no-verify-checksums'
-||||||| c4cc2850f4d
-		'pg_basebackup',            '-D',
-		"$tempdir/backup_corrupt4", '--no-verify-checksums'
-=======
 		@pg_basebackup_defs,        '-D',
 		"$tempdir/backup_corrupt4", '--no-verify-checksums',
->>>>>>> 2c7ea57e56c
 	],
 	'pg_basebackup with -k does not report checksum mismatch');
 rmtree("$tempdir/backup_corrupt4");
@@ -1162,33 +895,15 @@ SKIP:
 		[
 			@pg_basebackup_defs,    '-D',
 			"$tempdir/backup_gzip", '--compress',
-<<<<<<< HEAD
-			'1',                    '--no-sync',
-			'--format',             't',
-			'--target-gp-dbid',     '123'
-||||||| c4cc2850f4d
-			'1',                    '--no-sync',
-			'--format',             't'
-=======
 			'1',                    '--format',
 			't'
->>>>>>> 2c7ea57e56c
 		],
 		'pg_basebackup with --compress');
 	$node->command_ok(
 		[
 			@pg_basebackup_defs,     '-D',
 			"$tempdir/backup_gzip2", '--gzip',
-<<<<<<< HEAD
-			'--no-sync',             '--format',
-			't',                     '--target-gp-dbid',
-			'123'
-||||||| c4cc2850f4d
-			'--no-sync',             '--format',
-			't'
-=======
 			'--format',              't'
->>>>>>> 2c7ea57e56c
 		],
 		'pg_basebackup with --gzip');
 	$node->command_ok(

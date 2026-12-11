@@ -53,9 +53,12 @@ for my $tc (@test_configuration)
 			if ! $tc->{'enabled'};
 
 		# Take backup with server compression enabled.
+		#
+		# GGDB: pg_basebackup requires '--target-gp-dbid' flag.
 		my @backup      = (
 			'pg_basebackup', '-D', $backup_path,
-			'-Xfetch', '--no-sync', '-cfast', '-Fp');
+			'-Xfetch', '--no-sync', '-cfast', '-Fp',
+			'--target-gp-dbid', '1');
 		push @backup, @{$tc->{'backup_flags'}};
 
 		my @verify = ('pg_verifybackup', '-e', $backup_path);
