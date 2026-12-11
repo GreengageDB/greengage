@@ -1493,8 +1493,16 @@ heap_freetuple(HeapTuple htup)
 MinimalTuple
 heap_form_minimal_tuple(TupleDesc tupleDescriptor,
 						Datum *values,
-						bool *isnull,
-						Size extra)
+						bool *isnull)
+{
+	return heap_form_minimal_tuple_extra(tupleDescriptor, values, isnull, 0);
+}
+
+MinimalTuple
+heap_form_minimal_tuple_extra(TupleDesc tupleDescriptor,
+							  Datum *values,
+							  bool *isnull,
+							  Size extra)
 {
 	MinimalTuple tuple;			/* return tuple */
 	char	   *mem;
@@ -1580,7 +1588,13 @@ heap_free_minimal_tuple(MinimalTuple mtup)
  * The result is allocated in the current memory context.
  */
 MinimalTuple
-heap_copy_minimal_tuple(MinimalTuple mtup, Size extra)
+heap_copy_minimal_tuple(MinimalTuple mtup)
+{
+	return heap_copy_minimal_tuple_extra(mtup, 0);
+}
+
+MinimalTuple
+heap_copy_minimal_tuple_extra(MinimalTuple mtup, Size extra)
 {
 	MinimalTuple result;
 	char	   *mem;
@@ -1625,7 +1639,13 @@ heap_tuple_from_minimal_tuple(MinimalTuple mtup)
  * The result is allocated in the current memory context.
  */
 MinimalTuple
-minimal_tuple_from_heap_tuple(HeapTuple htup, Size extra)
+minimal_tuple_from_heap_tuple(HeapTuple htup)
+{
+	return minimal_tuple_from_heap_tuple_extra(htup, 0);
+}
+
+MinimalTuple
+minimal_tuple_from_heap_tuple_extra(HeapTuple htup, Size extra)
 {
 	MinimalTuple result;
 	char	   *mem;

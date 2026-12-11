@@ -296,16 +296,21 @@ tts_virtual_copy_heap_tuple(TupleTableSlot *slot)
 }
 
 static MinimalTuple
-tts_virtual_copy_minimal_tuple(TupleTableSlot *slot, Size extra)
+tts_virtual_copy_minimal_tuple_extra(TupleTableSlot *slot, Size extra)
 {
 	Assert(!TTS_EMPTY(slot));
 
-	return heap_form_minimal_tuple(slot->tts_tupleDescriptor,
-								   slot->tts_values,
-								   slot->tts_isnull,
-								   extra);
+	return heap_form_minimal_tuple_extra(slot->tts_tupleDescriptor,
+										 slot->tts_values,
+										 slot->tts_isnull,
+										 extra);
 }
 
+static MinimalTuple
+tts_virtual_copy_minimal_tuple(TupleTableSlot *slot)
+{
+	return tts_virtual_copy_minimal_tuple_extra(slot, 0);
+}
 
 /*
  * TupleTableSlotOps implementation for HeapTupleTableSlot.
@@ -448,14 +453,20 @@ tts_heap_copy_heap_tuple(TupleTableSlot *slot)
 }
 
 static MinimalTuple
-tts_heap_copy_minimal_tuple(TupleTableSlot *slot, Size extra)
+tts_heap_copy_minimal_tuple_extra(TupleTableSlot *slot, Size extra)
 {
 	HeapTupleTableSlot *hslot = (HeapTupleTableSlot *) slot;
 
 	if (!hslot->tuple)
 		tts_heap_materialize(slot);
 
-	return minimal_tuple_from_heap_tuple(hslot->tuple, extra);
+	return minimal_tuple_from_heap_tuple_extra(hslot->tuple, extra);
+}
+
+static MinimalTuple
+tts_heap_copy_minimal_tuple(TupleTableSlot *slot)
+{
+	return tts_heap_copy_minimal_tuple_extra(slot, 0);
 }
 
 static void
@@ -562,8 +573,7 @@ tts_minimal_materialize(TupleTableSlot *slot)
 	{
 		mslot->mintuple = heap_form_minimal_tuple(slot->tts_tupleDescriptor,
 												  slot->tts_values,
-												  slot->tts_isnull,
-												  0);
+												  slot->tts_isnull);
 	}
 	else
 	{
@@ -572,7 +582,7 @@ tts_minimal_materialize(TupleTableSlot *slot)
 		 * memory context of the given slot (else it would have TTS_SHOULDFREE
 		 * set).  Copy the minimal tuple into the given slot's memory context.
 		 */
-		mslot->mintuple = heap_copy_minimal_tuple(mslot->mintuple, 0);
+		mslot->mintuple = heap_copy_minimal_tuple(mslot->mintuple);
 	}
 
 	slot->tts_flags |= TTS_FLAG_SHOULDFREE;
@@ -621,14 +631,20 @@ tts_minimal_copy_heap_tuple(TupleTableSlot *slot)
 }
 
 static MinimalTuple
-tts_minimal_copy_minimal_tuple(TupleTableSlot *slot, Size extra)
+tts_minimal_copy_minimal_tuple_extra(TupleTableSlot *slot, Size extra)
 {
 	MinimalTupleTableSlot *mslot = (MinimalTupleTableSlot *) slot;
 
 	if (!mslot->mintuple)
 		tts_minimal_materialize(slot);
 
-	return heap_copy_minimal_tuple(mslot->mintuple, extra);
+	return heap_copy_minimal_tuple_extra(mslot->mintuple, extra);
+}
+
+static MinimalTuple
+tts_minimal_copy_minimal_tuple(TupleTableSlot *slot)
+{
+	return tts_minimal_copy_minimal_tuple_extra(slot, 0);
 }
 
 static void
@@ -858,7 +874,7 @@ tts_buffer_heap_copy_heap_tuple(TupleTableSlot *slot)
 }
 
 static MinimalTuple
-tts_buffer_heap_copy_minimal_tuple(TupleTableSlot *slot, Size extra)
+tts_buffer_heap_copy_minimal_tuple_extra(TupleTableSlot *slot, Size extra)
 {
 	BufferHeapTupleTableSlot *bslot = (BufferHeapTupleTableSlot *) slot;
 
@@ -867,7 +883,13 @@ tts_buffer_heap_copy_minimal_tuple(TupleTableSlot *slot, Size extra)
 	if (!bslot->base.tuple)
 		tts_buffer_heap_materialize(slot);
 
-	return minimal_tuple_from_heap_tuple(bslot->base.tuple, extra);
+	return minimal_tuple_from_heap_tuple_extra(bslot->base.tuple, extra);
+}
+
+static MinimalTuple
+tts_buffer_heap_copy_minimal_tuple(TupleTableSlot *slot)
+{
+	return tts_buffer_heap_copy_minimal_tuple_extra(slot, 0);
 }
 
 static inline void
@@ -1054,7 +1076,8 @@ const TupleTableSlotOps TTSOpsVirtual = {
 	.get_heap_tuple = NULL,
 	.get_minimal_tuple = NULL,
 	.copy_heap_tuple = tts_virtual_copy_heap_tuple,
-	.copy_minimal_tuple = tts_virtual_copy_minimal_tuple
+	.copy_minimal_tuple = tts_virtual_copy_minimal_tuple,
+	.copy_minimal_tuple_extra = tts_virtual_copy_minimal_tuple_extra
 };
 
 const TupleTableSlotOps TTSOpsHeapTuple = {
@@ -1071,7 +1094,8 @@ const TupleTableSlotOps TTSOpsHeapTuple = {
 	/* A heap tuple table slot can not "own" a minimal tuple. */
 	.get_minimal_tuple = NULL,
 	.copy_heap_tuple = tts_heap_copy_heap_tuple,
-	.copy_minimal_tuple = tts_heap_copy_minimal_tuple
+	.copy_minimal_tuple = tts_heap_copy_minimal_tuple,
+	.copy_minimal_tuple_extra = tts_heap_copy_minimal_tuple_extra
 };
 
 const TupleTableSlotOps TTSOpsMinimalTuple = {
@@ -1088,7 +1112,8 @@ const TupleTableSlotOps TTSOpsMinimalTuple = {
 	.get_heap_tuple = NULL,
 	.get_minimal_tuple = tts_minimal_get_minimal_tuple,
 	.copy_heap_tuple = tts_minimal_copy_heap_tuple,
-	.copy_minimal_tuple = tts_minimal_copy_minimal_tuple
+	.copy_minimal_tuple = tts_minimal_copy_minimal_tuple,
+	.copy_minimal_tuple_extra = tts_minimal_copy_minimal_tuple_extra
 };
 
 const TupleTableSlotOps TTSOpsBufferHeapTuple = {
@@ -1105,7 +1130,8 @@ const TupleTableSlotOps TTSOpsBufferHeapTuple = {
 	/* A buffer heap tuple table slot can not "own" a minimal tuple. */
 	.get_minimal_tuple = NULL,
 	.copy_heap_tuple = tts_buffer_heap_copy_heap_tuple,
-	.copy_minimal_tuple = tts_buffer_heap_copy_minimal_tuple
+	.copy_minimal_tuple = tts_buffer_heap_copy_minimal_tuple,
+	.copy_minimal_tuple_extra = tts_buffer_heap_copy_minimal_tuple_extra
 };
 
 
@@ -1723,7 +1749,7 @@ ExecFetchSlotMinimalTuple(TupleTableSlot *slot,
 	{
 		if (shouldFree)
 			*shouldFree = true;
-		return slot->tts_ops->copy_minimal_tuple(slot, 0);
+		return slot->tts_ops->copy_minimal_tuple(slot);
 	}
 }
 
