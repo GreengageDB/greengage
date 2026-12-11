@@ -366,7 +366,8 @@ static void dump_allocset_freelist(FILE *file, AllocSet set)
 
 			fprintf(file, "\n");
 
-			chunk = (AllocChunk) chunk->sharedHeader;
+			chunk = (AllocChunk)
+				((uintptr_t) chunk->sharedHeader & ~ALLOC_CHUNK_FREED);
 		}
 	}
 }
@@ -478,6 +479,8 @@ AllocFreeInfo(AllocSet set, AllocChunk chunk, bool isHeader)
 
 	/* A header chunk should never have any sharedHeader */
 	Assert((isHeader && chunk->sharedHeader == NULL) || (!isHeader && chunk->sharedHeader != NULL));
+	/* The chunk must be currently live */
+	Assert(!((uintptr_t) chunk->sharedHeader & ALLOC_CHUNK_FREED));
 
 	if (!isHeader)
 	{
@@ -1266,7 +1269,21 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 	{
 		Assert(chunk->size >= size);
 
-		set->freelist[fidx] = (AllocChunk) chunk->sharedHeader;
+		/*
+		 * A chunk on a freelist must carry the freed marker.
+		 * A live chunk sitting on a freelist means the freelist was
+		 * corrupted or it was added there bypassing the allocator,
+		 * since pfree itself checks it too. Panic here even on
+		 * release builds instead of handing out an aliased chunk.
+		 */
+		if (unlikely(!((uintptr_t) chunk->sharedHeader & ALLOC_CHUNK_FREED)))
+			ereport(PANIC,
+					(errmsg("in-use chunk %p popped from freelist of \"%s\"",
+							AllocChunkGetPointer(chunk), set->header.name),
+					 errprintstack(true)));
+
+		set->freelist[fidx] = (AllocChunk)
+			((uintptr_t) chunk->sharedHeader & ~ALLOC_CHUNK_FREED);
 
 		/*
 		 * The sharedHeader pointer until now was pointing to
@@ -1351,7 +1368,9 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 #ifdef MEMORY_CONTEXT_CHECKING
 				chunk->requested_size = 0xFFFFFFFF;	/* mark it free */
 #endif
-				chunk->sharedHeader = (void *) set->freelist[a_fidx];
+				/* Mark the pointer as free as well */
+				chunk->sharedHeader = (void *)
+					((uintptr_t) set->freelist[a_fidx] | ALLOC_CHUNK_FREED);
 				set->freelist[a_fidx] = chunk;
 			}
 
@@ -1575,7 +1594,9 @@ AllocSetFreeImpl(MemoryContext context, void *pointer, bool isHeader)
 		/* Normal case, put the chunk into appropriate freelist */
 		int			fidx = AllocSetFreeIndex(chunk->size);
 
-		chunk->sharedHeader = (void *) set->freelist[fidx];
+		/* Mark the pointer as free */
+		chunk->sharedHeader = (void *)
+			((uintptr_t) set->freelist[fidx] | ALLOC_CHUNK_FREED);
 
 #ifdef CLOBBER_FREED_MEMORY
 		wipe_mem(pointer, chunk->size);
@@ -1985,7 +2006,8 @@ AllocSet_GetStats(MemoryContext context, uint64 *nBlocks, uint64 *nChunks,
 	for (fidx = 0; fidx < ALLOCSET_NUM_FREELISTS; fidx++)
 	{
 		for (chunk = set->freelist[fidx]; chunk != NULL;
-			 chunk = (AllocChunk) chunk->sharedHeader)
+			 chunk = (AllocChunk)
+					 ((uintptr_t) chunk->sharedHeader & ~ALLOC_CHUNK_FREED))
 		{
 			*nChunks = *nChunks + 1;
 			*currentAvailable += chunk->size;

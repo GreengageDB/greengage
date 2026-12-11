@@ -60,7 +60,8 @@ AllocSet_AllocChunk_is_free(AllocChunk chunk, AllocSet set)
 		if (free_chunk == chunk)
 			return true;
 
-		free_chunk = (AllocChunk) free_chunk->sharedHeader;
+		free_chunk = (AllocChunk)
+			((uintptr_t) free_chunk->sharedHeader & ~ALLOC_CHUNK_FREED);
 	}
 
 	return false;
