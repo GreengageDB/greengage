@@ -509,3 +509,50 @@ drop function bfv_cte_est_rows(text);
 drop table bfv_cte_left, bfv_cte_right, bfv_cte_t1;
 
 reset optimizer_trace_fallback;
+
+--
+-- Test EXISTS in the target list over a consumer of a shared CTE. The
+-- consumer used to report the key of the CTE producer (ctid and
+-- gp_segment_id of the base table) as its own key, so ORCA dropped the
+-- aggregate that removes the duplicates of the outer join, and returned an
+-- outer row once per matching inner row.
+--
+set optimizer_trace_fallback = on;
+set optimizer_cte_inlining = off;
+create table bfv_cte_exists(id int, c int) distributed by (id);
+insert into bfv_cte_exists values (1, 10), (2, 20), (3, 30);
+analyze bfv_cte_exists;
+
+with x as (select id, c from bfv_cte_exists)
+select x.id, exists (select 1 from x y where y.c < x.c) as has_smaller
+from x order by x.id;
+
+with x as (select id, c from bfv_cte_exists)
+select x.id, not exists (select 1 from x y where y.c < x.c) as is_min
+from x order by x.id;
+
+with x as (select id, c from bfv_cte_exists)
+select x.id,
+       case when exists (select 1 from x y where y.c < x.c) then 1 else 0 end as has_smaller
+from x order by x.id;
+
+-- the producer's key is the DISTINCT columns, which the consumers output
+with x as (select distinct id, c from bfv_cte_exists)
+select x.id, exists (select 1 from x y where y.c < x.c) as has_smaller
+from x order by x.id;
+
+drop table bfv_cte_exists;
+
+-- the producer's key (id, c) is not exposed by the consumers, which output
+-- only id; the two rows with id 3 are real duplicates and must both stay
+create table bfv_cte_exists_dup(id int, c int) distributed by (id);
+insert into bfv_cte_exists_dup values (1, 10), (2, 20), (3, 30), (3, 40);
+analyze bfv_cte_exists_dup;
+
+with x as (select id from bfv_cte_exists_dup group by id, c)
+select x.id, exists (select 1 from x y where y.id < x.id) as has_smaller
+from x order by x.id;
+
+drop table bfv_cte_exists_dup;
+reset optimizer_cte_inlining;
+reset optimizer_trace_fallback;

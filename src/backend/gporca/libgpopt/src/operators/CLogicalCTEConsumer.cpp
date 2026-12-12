@@ -161,19 +161,50 @@ CLogicalCTEConsumer::DeriveNotNullColumns(CMemoryPool *mp,
 //	@doc:
 //		Derive key collection
 //
+//		The producer's keys use the producer's columns, and may include
+//		columns of the CTE definition that the producer does not output
+//		(e.g. ctid and gp_segment_id of a base table). Map each key to the
+//		consumer's output columns and drop the keys that cannot be mapped.
+//
 //---------------------------------------------------------------------------
 CKeyCollection *
-CLogicalCTEConsumer::DeriveKeyCollection(CMemoryPool *,		  //mp,
+CLogicalCTEConsumer::DeriveKeyCollection(CMemoryPool *mp,
 										 CExpressionHandle &  //exprhdl
 ) const
 {
 	CExpression *pexpr =
 		COptCtxt::PoctxtFromTLS()->Pcteinfo()->PexprCTEProducer(m_id);
 	GPOS_ASSERT(nullptr != pexpr);
-	CKeyCollection *pkc = pexpr->DeriveKeyCollection();
-	if (nullptr != pkc)
+	CKeyCollection *pkcProducer = pexpr->DeriveKeyCollection();
+	if (nullptr == pkcProducer)
 	{
-		pkc->AddRef();
+		return nullptr;
+	}
+
+	CKeyCollection *pkc = nullptr;
+	const ULONG ulKeys = pkcProducer->Keys();
+	for (ULONG ul = 0; ul < ulKeys; ul++)
+	{
+		CColRefSet *pcrsKey = pkcProducer->PcrsKey(mp, ul);
+		CColRefSet *pcrsMapped =
+			CUtils::PcrsRemap(mp, pcrsKey, m_phmulcr, false /*must_exist*/);
+		pcrsKey->Release();
+
+		// every column of the key must be an output of the consumer: an
+		// unmapped column keeps its producer column, and a column hidden by
+		// the producer (e.g. ctid) may map to a consumer column that is not
+		// in the output
+		if (!m_pcrsOutput->ContainsAll(pcrsMapped))
+		{
+			pcrsMapped->Release();
+			continue;
+		}
+
+		if (nullptr == pkc)
+		{
+			pkc = GPOS_NEW(mp) CKeyCollection(mp);
+		}
+		pkc->Add(pcrsMapped);
 	}
 
 	return pkc;
