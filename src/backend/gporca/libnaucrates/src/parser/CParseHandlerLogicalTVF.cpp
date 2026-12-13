@@ -142,12 +142,22 @@ CParseHandlerLogicalTVF::EndElement(const XMLCh *const,	 // element_uri,
 	CParseHandlerColDescr *col_descr_parse_handler =
 		dynamic_cast<CParseHandlerColDescr *>((*this)[0]);
 
-	GPOS_ASSERT(nullptr != col_descr_parse_handler);
+	// the first child must be the column descriptor list
+	if (nullptr == col_descr_parse_handler)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenColumns));
+	}
 
 	// get column descriptors
 	CDXLColDescrArray *cold_descr_dxl_array =
 		col_descr_parse_handler->GetDXLColumnDescrArray();
-	GPOS_ASSERT(nullptr != cold_descr_dxl_array);
+
+	if (nullptr == cold_descr_dxl_array)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenColumns));
+	}
 
 	cold_descr_dxl_array->AddRef();
 	CDXLLogicalTVF *lg_tvf_op = GPOS_NEW(m_mp) CDXLLogicalTVF(
