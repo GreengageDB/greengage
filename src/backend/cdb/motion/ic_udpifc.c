@@ -42,6 +42,7 @@
 #include "storage/proc.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
+#include "utils/memtripwire.h"
 #include "utils/memutils.h"
 #include "utils/faultinjector.h"
 
@@ -2238,6 +2239,177 @@ getRxBuffer(RxBufferPool *p)
 	return ret;
 }
 
+#ifdef MEMORY_CONTEXT_CHECKING
+/*
+ * ADBDEV-11099 tripwire: membership guard for the rx buffer free list.
+ *
+ * The free list is a bare intrusive LIFO -- the link is stored in the first
+ * bytes of the buffer itself -- with no per-buffer state.  A buffer pushed
+ * onto it twice leaves the pool handing the same buffer to two routes at
+ * once, which is exactly the state preserved in the ADBDEV-11033 crash-B
+ * coredump (one buffer in two pkt_q slots, freelist head pointing into a
+ * live packet).  No sanitizer can see this: the buffers are permanent
+ * malloc() allocations and the aliasing happens in this software list.
+ *
+ * We track pool membership in a small open-addressing set (linear probing
+ * with backward-shift deletion, rehashed on growth).  All operations run
+ * with ic_control_info.lock held, so the set needs no locking of its own.
+ * The rx thread must not elog, so violations report through write_log()
+ * and abort(), preserving a core with the offending push/pop on the stack.
+ */
+static char  **rx_tw_pool = NULL;	/* set of buffers currently in the pool */
+static int		rx_tw_cap = 0;
+static int		rx_tw_used = 0;
+
+static inline int
+rx_tw_home(char *buf)
+{
+	uint64		h = (uint64) (uintptr_t) buf;
+
+	h ^= h >> 12;
+	h *= UINT64CONST(0x9E3779B97F4A7C15);
+	h ^= h >> 29;
+	return (int) (h & (rx_tw_cap - 1));
+}
+
+/* Allocate the set, sized for the configured pool.  Called under the lock. */
+static void
+rx_tw_ensure(RxBufferPool *p)
+{
+	int			cap = 256;
+
+	/* Detector disarmed (unit tests): stay NULL, push/pop no-op. */
+	if (rx_tw_pool != NULL || memtripwire_disabled)
+		return;
+
+	while (cap < 4 * p->maxCount && cap < (1 << 20))
+		cap <<= 1;
+
+	rx_tw_pool = (char **) malloc(sizeof(char *) * cap);
+	if (rx_tw_pool == NULL)
+		return;		/* cannot track: leave the pool unguarded */
+	memset(rx_tw_pool, 0, sizeof(char *) * cap);
+	rx_tw_cap = cap;
+	rx_tw_used = 0;
+}
+
+static void
+rx_tw_rehash(void)
+{
+	int			newcap = rx_tw_cap * 2;
+	char	  **newpool;
+	int			i;
+
+	if (newcap > (1 << 21))
+		return;		/* keep the old table; chains grow but stay correct */
+
+	newpool = (char **) malloc(sizeof(char *) * newcap);
+	if (newpool == NULL)
+		return;
+	memset(newpool, 0, sizeof(char *) * newcap);
+
+	for (i = 0; i < rx_tw_cap; i++)
+	{
+		char	   *buf = rx_tw_pool[i];
+		uint64		h;
+		int			j;
+
+		if (buf == NULL)
+			continue;
+		h = (uint64) (uintptr_t) buf;
+		h ^= h >> 12;
+		h *= UINT64CONST(0x9E3779B97F4A7C15);
+		h ^= h >> 29;
+		j = (int) (h & (newcap - 1));
+		while (newpool[j] != NULL)
+			j = (j + 1) & (newcap - 1);
+		newpool[j] = buf;
+	}
+
+	free(rx_tw_pool);
+	rx_tw_pool = newpool;
+	rx_tw_cap = newcap;
+}
+
+/*
+ * Remove the entry at 'hole' and repair the probe chain (Knuth Alg. R):
+ * every following entry whose home position lies outside (hole, j] moves
+ * into the hole.
+ */
+static void
+rx_tw_remove_at(int hole)
+{
+	int			j;
+
+	for (j = (hole + 1) & (rx_tw_cap - 1); rx_tw_pool[j] != NULL;
+		 j = (j + 1) & (rx_tw_cap - 1))
+	{
+		int			k = rx_tw_home(rx_tw_pool[j]);
+
+		/* k in (hole, j] means the entry must stay where it is */
+		if (((j - k) & (rx_tw_cap - 1)) >= ((j - hole) & (rx_tw_cap - 1)))
+		{
+			rx_tw_pool[hole] = rx_tw_pool[j];
+			hole = j;
+		}
+	}
+
+	rx_tw_pool[hole] = NULL;
+}
+
+static void
+rx_tw_push(RxBufferPool *p, char *buf)
+{
+	int			i;
+
+	rx_tw_ensure(p);
+	if (rx_tw_pool == NULL)
+		return;
+
+	if (rx_tw_used + 1 >= rx_tw_cap / 2)
+		rx_tw_rehash();
+
+	for (i = rx_tw_home(buf); rx_tw_pool[i] != NULL;
+		 i = (i + 1) & (rx_tw_cap - 1))
+	{
+		if (rx_tw_pool[i] == buf)
+		{
+			write_log("Interconnect tripwire: rx buffer %p pushed to free list twice (count %d/%d)",
+					  buf, p->count, p->maxCount);
+			abort();
+		}
+	}
+
+	rx_tw_pool[i] = buf;
+	rx_tw_used++;
+}
+
+static void
+rx_tw_pop(RxBufferPool *p, char *buf)
+{
+	int			i;
+
+	if (rx_tw_pool == NULL)
+		return;
+
+	for (i = rx_tw_home(buf); rx_tw_pool[i] != NULL;
+		 i = (i + 1) & (rx_tw_cap - 1))
+	{
+		if (rx_tw_pool[i] == buf)
+		{
+			rx_tw_remove_at(i);
+			rx_tw_used--;
+			return;
+		}
+	}
+
+	write_log("Interconnect tripwire: rx buffer %p popped from free list, but was not in the pool (count %d/%d)",
+			  buf, p->count, p->maxCount);
+	abort();
+}
+
+#endif   /* MEMORY_CONTEXT_CHECKING */
+
 /*
  * putRxBufferToFreeList
  * 		Return a receive buffer to free list
@@ -2247,6 +2419,10 @@ getRxBuffer(RxBufferPool *p)
 static inline void
 putRxBufferToFreeList(RxBufferPool *p, icpkthdr *buf)
 {
+#ifdef MEMORY_CONTEXT_CHECKING
+	rx_tw_push(p, (char *) buf);
+#endif
+
 	/* return the buffer into the free list. */
 	*(char **) buf = p->freeList;
 	p->freeList = (char *) buf;
@@ -2273,6 +2449,11 @@ getRxBufferFromFreeList(RxBufferPool *p)
 
 	buf = (icpkthdr *) p->freeList;
 	p->freeList = *(char **) (p->freeList);
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	rx_tw_pop(p, (char *) buf);
+#endif
+
 	return buf;
 }
 

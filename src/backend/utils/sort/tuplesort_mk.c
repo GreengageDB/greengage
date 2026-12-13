@@ -1216,6 +1216,14 @@ tuplesort_putdatum_mk(Tuplesortstate_mk *state, Datum val, bool isNull)
 	mke_blank(&e);
 
 	/*
+	 * A datum entry keeps its value in 'd' alone and never uses 'ptr'.  Set
+	 * it to NULL so that the ADBDEV-11099 MKHeap tripwire, which treats ptr
+	 * as the identity of a palloc'd tuple, does not mistake leftover stack
+	 * garbage in the slot for a duplicated chunk.
+	 */
+	e.ptr = NULL;
+
+	/*
 	 * If it's a pass-by-reference value, copy it into memory we control, and
 	 * decrease availMem.  Then call the common code.
 	 */

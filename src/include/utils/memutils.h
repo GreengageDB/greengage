@@ -87,8 +87,17 @@ typedef struct StandardChunkHeader
 	Size		size;			/* size of data space allocated in chunk */
 
 #ifdef MEMORY_CONTEXT_CHECKING
-	/* when debugging memory usage, also store actual requested size */
+/* when debugging memory usage, also store actual requested size */
 	Size		requested_size;
+
+	/*
+	 * ADBDEV-11099 tripwire: checksum of the header fields above.  The
+	 * allocator refreshes it whenever it touches the header and verifies it
+	 * before the header is consumed (pfree/repalloc dispatch, freelist
+	 * push/pop).  See utils/memtripwire.h.  NB: this must be kept in sync
+	 * with AllocChunkData in aset.c.
+	 */
+	Size		header_guard;
 #endif
 #ifdef CDB_PALLOC_TAGS
 	const char  *alloc_tag;
@@ -161,6 +170,21 @@ typedef struct AllocSetContext
 	SharedChunkHeader *sharedHeaderList;
 	/* The memory account of this SharedChunkHeader is NULL */
 	SharedChunkHeader *nullAccountHeader;
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: per-set FIFO quarantine of recently freed
+	 * chunks.  Freed chunks are withheld from the freelists -- and hence
+	 * from reuse -- for a while, so that a pfree through a stale pointer
+	 * (bit-for-bit a legal free otherwise) lands on a chunk that still
+	 * carries the freed marker and trips the freed-marker check in pfree()
+	 * with the guilty caller still on the stack.  See aset.c.
+	 */
+	AllocChunk *quarantine;		/* ring buffer of quarantined chunks */
+	int			quarantineHead; /* index of the oldest quarantined chunk */
+	int			quarantineCount;/* number of quarantined chunks */
+	Size		quarantineBytes;/* total size of quarantined chunks */
+#endif
 
 #ifdef CDB_PALLOC_TAGS
 	/*

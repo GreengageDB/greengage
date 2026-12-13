@@ -91,6 +91,7 @@
 
 #include "utils/faultinjector.h"
 #include "utils/memdebug.h"
+#include "utils/memtripwire.h"
 #include "utils/memutils.h"
 #include "utils/memaccounting.h"
 #include "utils/gp_alloc.h"
@@ -166,7 +167,7 @@
 /* Portion of ALLOC_CHUNKHDRSZ excluding trailing padding. */
 #ifdef MEMORY_CONTEXT_CHECKING
 #define ALLOC_CHUNK_USED	\
-	(offsetof(AllocChunkData, requested_size) + sizeof(Size))
+	(offsetof(AllocChunkData, header_guard) + sizeof(Size))
 #else
 #define ALLOC_CHUNK_USED	\
 	(offsetof(AllocChunkData, size) + sizeof(Size))
@@ -227,6 +228,18 @@ typedef struct AllocChunkData
 	/* when debugging memory usage, also store actual requested size */
 	/* this is zero in a free chunk */
 	Size		requested_size;
+
+	/*
+	 * ADBDEV-11099 tripwire: checksum of the chunk header above.  The
+	 * allocator refreshes it whenever it writes the header and verifies it
+	 * before the header is consumed (freelist push/pop and the checks in
+	 * pfree()/repalloc()).  A mismatch means something scribbled over the
+	 * header -- a rogue write into a freelist link, or a stale-pointer free
+	 * of a chunk that has since been reallocated to someone else.  See
+	 * utils/memtripwire.h.  NB: this must be kept in sync with
+	 * StandardChunkHeader in utils/memutils.h.
+	 */
+	Size		header_guard;
 #endif
 #ifdef CDB_PALLOC_TAGS
 	const char  *alloc_tag;
@@ -313,6 +326,55 @@ static const unsigned char LogTable256[256] =
 	LT16(5), LT16(6), LT16(6), LT16(7), LT16(7), LT16(7), LT16(7),
 	LT16(8), LT16(8), LT16(8), LT16(8), LT16(8), LT16(8), LT16(8), LT16(8)
 };
+
+#ifdef MEMORY_CONTEXT_CHECKING
+
+/* ----------
+ * ADBDEV-11099 tripwire helpers (see utils/memtripwire.h)
+ * ----------
+ */
+
+/*
+ * Recompute the header guard after the allocator changed any header field.
+ * The guard lives in the private part of the chunk header, which is
+ * normally NOACCESS, so the write is bracketed with Valgrind client
+ * requests.
+ */
+static inline void
+AllocSetRefreshGuard(AllocChunk chunk)
+{
+	VALGRIND_MAKE_MEM_DEFINED(&chunk->header_guard,
+							  sizeof(chunk->header_guard));
+	chunk->header_guard =
+		memtripwire_chunk_guard((StandardChunkHeader *) chunk);
+	VALGRIND_MAKE_MEM_NOACCESS(&chunk->header_guard,
+							   sizeof(chunk->header_guard));
+}
+
+/*
+ * Verify the header guard of a chunk before its header is consumed.
+ * A mismatch means some code wrote into the chunk header after the
+ * allocator last touched it -- a rogue write into a freelist link (the
+ * leading hypothesis for the ADBDEV-11033 crash-B flavor), or the header
+ * of a freed chunk that a stale pointer is being used on.
+ */
+#define ALLOC_TRIPWIRE_VERIFY_GUARD(chunk) \
+	do { \
+		if (memtripwire_disabled) \
+			break; \
+		VALGRIND_MAKE_MEM_DEFINED(&(chunk)->header_guard, \
+								  sizeof((chunk)->header_guard)); \
+		if ((chunk)->header_guard != \
+			memtripwire_chunk_guard((StandardChunkHeader *) (chunk))) \
+			ereport(PANIC, \
+					(errmsg("chunk header of %p is corrupted", \
+							AllocChunkGetPointer(chunk)), \
+					 errdetail("%s", \
+							   memtripwire_attribution(AllocChunkGetPointer(chunk))), \
+					 errprintstack(true))); \
+	} while (0)
+
+#endif   /* MEMORY_CONTEXT_CHECKING */
 
 
 static void dump_allocset_block(FILE *file, AllocBlock block)
@@ -709,6 +771,15 @@ AllocAllocInfo(AllocSet set, AllocChunk chunk, bool isHeader)
 	chunk->alloc_tag = set->header.callerFile;
 	chunk->alloc_n = set->header.callerLine;
 #endif
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: AllocAllocInfo is the last step of every
+	 * allocation path and it (re)writes chunk->sharedHeader, so this is
+	 * where the header guard is re-sealed for the chunk's live lifetime.
+	 */
+	AllocSetRefreshGuard(chunk);
+#endif
 }
 
 /* ----------
@@ -749,6 +820,100 @@ AllocSetFreeIndex(Size size)
 
 	return idx;
 }
+
+#ifdef MEMORY_CONTEXT_CHECKING
+
+/*
+ * ADBDEV-11099 tripwire: per-set quarantine of freed chunks.
+ *
+ * Freed chunks are parked in this ring instead of the freelists, so palloc
+ * cannot return them to a new owner right away.  The point is the seed of
+ * the aliasing family: a pfree through a stale pointer to a chunk that has
+ * already been reallocated is bit-for-bit a legal free and invisible to any
+ * allocator check.  While the chunk is in quarantine it is not live, so the
+ * same stale-pointer free lands on a chunk that still carries the freed
+ * marker and trips the freed-marker check in pfree() with the guilty caller
+ * on the stack.  Memory budget: the ring holds at most QUARANTINE_MAX_BYTES
+ * of chunk payload (QUARANTINE_MAX_ENTRIES entries); entries are evicted to
+ * the freelists FIFO-style, where they behave exactly as before.
+ */
+#define QUARANTINE_MAX_ENTRIES	8192
+#define QUARANTINE_MAX_BYTES	(4UL << 20)
+
+/* Free the ring; used on reset/delete when every member chunk dies anyway. */
+static void
+AllocSetQuarantineDrop(AllocSet set)
+{
+	if (set->quarantine != NULL)
+	{
+		gp_free(set->quarantine);
+		set->quarantine = NULL;
+	}
+	set->quarantineHead = 0;
+	set->quarantineCount = 0;
+	set->quarantineBytes = 0;
+}
+
+/* Release the oldest quarantined chunk to its freelist. */
+static void
+AllocSetQuarantineEvictOne(AllocSet set)
+{
+	AllocChunk	chunk = set->quarantine[set->quarantineHead];
+	int			fidx = AllocSetFreeIndex(chunk->size);
+
+	chunk->sharedHeader = (void *) set->freelist[fidx];
+	set->freelist[fidx] = chunk;
+	AllocSetRefreshGuard(chunk);
+
+	set->quarantineHead = (set->quarantineHead + 1) % QUARANTINE_MAX_ENTRIES;
+	set->quarantineCount--;
+	set->quarantineBytes -= chunk->size;
+}
+
+/*
+ * Park a just-freed chunk in the quarantine ring.  The caller has already
+ * wiped the payload, written the freed marker into requested_size, and
+ * stored the (unused) freelist head into sharedHeader.  The chunk becomes
+ * allocatable again when it is evicted from the ring.
+ *
+ * Called from AllocSetFreeImpl on the normal small-chunk path.
+ */
+static void
+AllocSetQuarantinePush(AllocSet set, AllocChunk chunk, int fidx)
+{
+	if (set->quarantine == NULL)
+	{
+		set->quarantine = (AllocChunk *)
+			gp_malloc(sizeof(AllocChunk) * QUARANTINE_MAX_ENTRIES);
+		if (set->quarantine == NULL)
+		{
+			/*
+			 * Could not get the ring: fall back to immediate reuse rather
+			 * than failing the free.  sharedHeader already points at the
+			 * freelist head, so only the list update is missing.
+			 */
+			set->freelist[fidx] = chunk;
+			return;
+		}
+	}
+
+	/*
+	 * Evict oldest entries until the new chunk fits.  Quarantined chunks
+	 * are at most allocChunkLimit bytes, so evicting one entry always
+	 * makes room unless the ring is empty.
+	 */
+	while (set->quarantineCount > 0 &&
+		   (set->quarantineCount >= QUARANTINE_MAX_ENTRIES ||
+			set->quarantineBytes + chunk->size > QUARANTINE_MAX_BYTES))
+		AllocSetQuarantineEvictOne(set);
+
+	set->quarantine[(set->quarantineHead + set->quarantineCount) %
+				   QUARANTINE_MAX_ENTRIES] = chunk;
+	set->quarantineCount++;
+	set->quarantineBytes += chunk->size;
+}
+
+#endif   /* MEMORY_CONTEXT_CHECKING */
 
 #ifdef CLOBBER_FREED_MEMORY
 
@@ -1049,6 +1214,15 @@ AllocSetReset(MemoryContext context)
 	/* Clear chunk freelists */
 	MemSetAligned(set->freelist, 0, sizeof(set->freelist));
 
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: the reset wipes or releases the blocks that
+	 * hold the quarantined chunks, so their ring entries would dangle.
+	 * Drop the ring; the chunk memory goes away with the blocks.
+	 */
+	AllocSetQuarantineDrop(set);
+#endif
+
 	block = set->blocks;
 
 	/* New blocks list is either empty or just the keeper block */
@@ -1119,6 +1293,12 @@ AllocSetDelete(MemoryContext context)
 
 	/* Make it look empty, just in case... */
 	MemSetAligned(set->freelist, 0, sizeof(set->freelist));
+
+#ifdef MEMORY_CONTEXT_CHECKING
+	/* ADBDEV-11099 tripwire: drop the quarantine; all members die below. */
+	AllocSetQuarantineDrop(set);
+#endif
+
 	set->blocks = NULL;
 	set->keeper = NULL;
 
@@ -1266,6 +1446,32 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 	{
 		Assert(chunk->size >= size);
 
+#ifdef MEMORY_CONTEXT_CHECKING
+		/*
+		 * ADBDEV-11099 tripwire: a chunk on the freelist must carry the
+		 * freed marker and an intact header.  A chunk whose marker is
+		 * clear is live and owned by someone else -- it got onto the
+		 * freelist through a premature/extra pfree or a rogue write into
+		 * a freelist link.  Popping it would hand the same memory to a
+		 * second owner (the aliasing behind the ADBDEV-11033 family);
+		 * stop here instead, with the stack of whoever feeds this
+		 * freelist.
+		 */
+		if (!memtripwire_disabled)
+		{
+			VALGRIND_MAKE_MEM_DEFINED(&chunk->requested_size,
+									  sizeof(chunk->requested_size));
+			if (chunk->requested_size != 0xFFFFFFFF)
+				ereport(PANIC,
+						(errmsg("in-use chunk %p popped from freelist of \"%s\"",
+								AllocChunkGetPointer(chunk), set->header.name),
+						 errdetail("%s",
+								   memtripwire_attribution(AllocChunkGetPointer(chunk))),
+						 errprintstack(true)));
+			ALLOC_TRIPWIRE_VERIFY_GUARD(chunk);
+		}
+#endif
+
 		set->freelist[fidx] = (AllocChunk) chunk->sharedHeader;
 
 		/*
@@ -1353,6 +1559,7 @@ AllocSetAllocImpl(MemoryContext context, Size size, bool isHeader)
 #endif
 				chunk->sharedHeader = (void *) set->freelist[a_fidx];
 				set->freelist[a_fidx] = chunk;
+				AllocSetRefreshGuard(chunk);
 			}
 
 			/* Mark that we need to create a new block */
@@ -1505,6 +1712,27 @@ AllocSetFreeImpl(MemoryContext context, void *pointer, bool isHeader)
 	AllocSet	set = (AllocSet) context;
 	AllocChunk	chunk = AllocPointerGetChunk(pointer);
 
+#ifdef MEMORY_CONTEXT_CHECKING
+	/*
+	 * ADBDEV-11099 tripwire: pfree/repalloc dispatch normally performs the
+	 * checks below (see mcxt.c), but this function is also reached through
+	 * internal paths that bypass pfree() -- repalloc()'s enlarge path and
+	 * the retirement of shared-header chunks from AllocFreeInfo() -- so
+	 * verify here as well.
+	 */
+	if (!memtripwire_disabled)
+	{
+		VALGRIND_MAKE_MEM_DEFINED(&chunk->requested_size,
+								  sizeof(chunk->requested_size));
+		if (chunk->requested_size == 0xFFFFFFFF)
+			ereport(PANIC,
+					(errmsg("pfree of an already-freed chunk %p", pointer),
+					 errdetail("%s", memtripwire_attribution(pointer)),
+					 errprintstack(true)));
+		ALLOC_TRIPWIRE_VERIFY_GUARD(chunk);
+	}
+#endif
+
 	Assert(chunk->size > 0);
 	AllocFreeInfo(set, chunk, isHeader);
 
@@ -1585,7 +1813,25 @@ AllocSetFreeImpl(MemoryContext context, void *pointer, bool isHeader)
 		/* Reset requested_size to 0 in chunks that are on freelist */
 		chunk->requested_size = 0xFFFFFFFF;
 #endif
+
+#ifdef MEMORY_CONTEXT_CHECKING
+		/*
+		 * ADBDEV-11099 tripwire: park the chunk in the quarantine ring so
+		 * it is not reused right away -- a stale-pointer pfree to it then
+		 * hits the freed-marker check above instead of silently starting
+		 * an aliasing chain.  Refreshes the guard as a side effect when it
+		 * evicts; refresh it here for the quarantined chunk itself.
+		 */
+		if (memtripwire_disabled)
+			set->freelist[fidx] = chunk;
+		else
+		{
+			AllocSetQuarantinePush(set, chunk, fidx);
+			AllocSetRefreshGuard(chunk);
+		}
+#else
 		set->freelist[fidx] = chunk;
+#endif
                 Assert(chunk->size > 0);
 	}
 }
