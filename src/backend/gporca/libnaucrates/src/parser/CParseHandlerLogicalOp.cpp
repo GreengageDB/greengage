@@ -52,7 +52,8 @@ CParseHandlerLogicalOp::StartElement(const XMLCh *const element_uri,
 	// instantiate the parse handler
 	CParseHandlerBase *logical_op_parse_handler =
 		CParseHandlerFactory::GetParseHandler(m_mp, element_local_name,
-											  m_parse_handler_mgr, this);
+											  m_parse_handler_mgr,
+											  m_parse_handler_root);
 
 	GPOS_ASSERT(nullptr != logical_op_parse_handler);
 
