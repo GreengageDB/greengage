@@ -160,6 +160,11 @@ svec_check_recv_counts(SparseData sdata)
 					(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
 					 errmsg("svec run-length index has a non-positive run length")));
 
+		if (run_length > sdata->total_value_count - run_total)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+					 errmsg("svec run lengths do not add up to the total value count")));
+
 		run_total += run_length;
 		iptr += entry_size;
 		remaining -= entry_size;
