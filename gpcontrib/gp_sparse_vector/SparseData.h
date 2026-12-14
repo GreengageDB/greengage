@@ -125,6 +125,7 @@ typedef SparseDataStruct *SparseData;
 
 
 int64 *sdata_index_to_int64arr(SparseData sdata);
+void svec_check_counts(SparseData sdata);
 void serializeSparseData(char *target, SparseData source);
 
 SparseData makeEmptySparseData(void);
