@@ -1,4 +1,5 @@
 /* items in this file should be ordered */
+		"allow_in_place_tablespaces",
 		"backtrace_functions",
 		"bytea_output",
 		"client_min_messages",
