@@ -45,6 +45,10 @@
  */
 #define FTS_MSG_FORMAT_SAFE "%99s dbid=%d contid=%d"
 
+/* the field width above must stay in sync with the buffer size */
+StaticAssertDecl(FTS_MSG_MAX_LEN == 100,
+				 "FTS_MSG_FORMAT_SAFE width must be FTS_MSG_MAX_LEN - 1");
+
 #define Natts_fts_message_response 5
 #define Anum_fts_message_response_is_mirror_up 0
 #define Anum_fts_message_response_is_in_sync 1
