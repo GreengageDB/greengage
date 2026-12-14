@@ -109,3 +109,33 @@ SELECT * FROM hashagg_spill.is_workfile_created('explain (analyze, verbose) SELE
 RESET work_mem;
 
 drop schema hashagg_spill cascade;
+
+-- Replay spilled grouping sets after a hash table has grown.
+BEGIN;
+SET LOCAL optimizer = off;
+
+-- The hash aggregate and function scan each get half the statement budget.
+SET LOCAL statement_mem = '1000kB';
+
+-- Require spilling and growth in both cases. Bound the number of batches
+-- and limit repeated expansions in the single-table case.
+-- start_matchsubs
+-- m/Extra Text: hash table\(s\): 4/
+-- s/(Extra Text: hash table\(s\): 4; \d+ groups total in) [1-9]\d? batches,.* total [1-9]\d* expansions\./$1 fewer than 100 batches; expansions occurred/
+-- m/Extra Text: hash table\(s\): 1/
+-- s/(Extra Text: hash table\(s\): 1; \d+ groups total in) [1-9]\d? batches,.* total [1-9]\d? expansions\./$1 fewer than 100 batches; fewer than 100 expansions/
+-- end_matchsubs
+
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT i, i / 2, i / 3, i / 4, count(*)
+FROM generate_series(1, 32000) AS i
+GROUP BY GROUPING SETS ((i), (i / 2), (i / 3), (i / 4));
+
+-- Reuse grown buckets when the next spill batch fits in memory.
+SET LOCAL statement_mem = '4000kB';
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT i * 3, count(*)
+FROM generate_series(1, 300000) AS i
+GROUP BY i * 3;
+
+COMMIT;
