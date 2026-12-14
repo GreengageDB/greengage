@@ -314,9 +314,6 @@ line_buf_with_lineno.len = 0; \
 line_buf_with_lineno.data[0] = '\0'; \
 line_buf_with_lineno.cursor = 0;
 
-static volatile CopyState glob_cstate = NULL;
-
-
 /* GPDB_91_MERGE_FIXME: passing through a global variable like this is ugly */
 static CopyStmt *glob_copystmt = NULL;
 
@@ -994,7 +991,6 @@ DoCopy(ParseState *pstate, const CopyStmt *stmt,
 	List	   *attnamelist = stmt->attlist;
 	List	   *options;
 
-	glob_cstate = NULL;
 	glob_copystmt = (CopyStmt *) stmt;
 
 	options = stmt->options;
@@ -1307,46 +1303,30 @@ DoCopy(ParseState *pstate, const CopyStmt *stmt,
 	else
 	{
 		/*
-		 * GPDB_91_MERGE_FIXME: ExecutorStart() is called in BeginCopyTo,
-		 * but the TRY-CATCH block only starts here. If an error is
-		 * thrown in-between, we would fail to call mppExecutorCleanup. We
-		 * really should be using a ResourceOwner or something else for
-		 * cleanup, instead of TRY-CATCH blocks...
-		 *
-		 * Update: I tried to fix this using the glob_cstate hack. It's ugly,
-		 * but fixes at least some cases that came up in regression tests.
+		 * No MPP cleanup is needed here if the query of COPY (query) TO
+		 * fails. ExecutorStart(), ExecutorRun() and ExecutorFinish() call
+		 * mppExecutorCleanup() themselves, and if an error is thrown between
+		 * them, the dispatcher state and the interconnect are released with
+		 * their resource owner at (sub)transaction abort.
 		 */
-		PG_TRY();
-		{
-			cstate = BeginCopyTo(pstate, rel, query, relid,
-								 stmt->filename, stmt->is_program,
-								 stmt->attlist, options);
+		cstate = BeginCopyTo(pstate, rel, query, relid,
+							 stmt->filename, stmt->is_program,
+							 stmt->attlist, options);
 
-			/*
-			 * "copy t to file on segment"					CopyDispatchOnSegment
-			 * "copy (select * from t) to file on segment"	CopyToQueryOnSegment
-			 * "copy t/(select * from t) to file"			DoCopyTo
-			 */
-			if (Gp_role == GP_ROLE_DISPATCH && cstate->on_segment)
-			{
-				if (cstate->rel)
-					*processed = CopyDispatchOnSegment(cstate, stmt);
-				else
-					*processed = CopyToQueryOnSegment(cstate);
-			}
-			else
-				*processed = DoCopyTo(cstate);	/* copy from database to file */
-		}
-		PG_CATCH();
+		/*
+		 * "copy t to file on segment"					CopyDispatchOnSegment
+		 * "copy (select * from t) to file on segment"	CopyToQueryOnSegment
+		 * "copy t/(select * from t) to file"			DoCopyTo
+		 */
+		if (Gp_role == GP_ROLE_DISPATCH && cstate->on_segment)
 		{
-			if (glob_cstate && glob_cstate->queryDesc)
-			{
-				/* should shutdown the mpp stuff such as interconnect and dispatch thread */
-				mppExecutorCleanup(glob_cstate->queryDesc);
-			}
-			PG_RE_THROW();
+			if (cstate->rel)
+				*processed = CopyDispatchOnSegment(cstate, stmt);
+			else
+				*processed = CopyToQueryOnSegment(cstate);
 		}
-		PG_END_TRY();
+		else
+			*processed = DoCopyTo(cstate);	/* copy from database to file */
 
 		EndCopyTo(cstate, processed);
 	}
@@ -1917,8 +1897,6 @@ BeginCopy(ParseState *pstate,
 
 	/* Allocate workspace and zero all fields */
 	cstate = (CopyStateData *) palloc0(sizeof(CopyStateData));
-
-	glob_cstate = cstate;
 
 	/*
 	 * We allocate everything used by a cstate in a new memory context. This

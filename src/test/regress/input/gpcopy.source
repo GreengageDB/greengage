@@ -1404,3 +1404,35 @@ CREATE TABLE replicated_issue_14126(c1 int, c2 text) distributed replicated;
 COPY replicated_issue_14126 FROM '@abs_srcdir@/data/copy.data' DELIMITER ',';
 DROP TABLE replicated_issue_14126;
 \set QUIET on
+
+-- Test error handling of COPY (query) TO when the query runs another COPY.
+-- The inner COPY has finished by the time the error is raised.
+CREATE FUNCTION nested_copy_then_error() RETURNS int AS $$
+BEGIN
+    EXECUTE 'COPY (SELECT 1) TO ''/dev/null''';
+    RAISE EXCEPTION 'error after nested copy';
+END $$ LANGUAGE plpgsql VOLATILE;
+COPY (SELECT nested_copy_then_error()) TO '/dev/null';
+
+-- The inner COPY fails and its error is trapped before the error is raised.
+CREATE FUNCTION nested_copy_fail_then_error() RETURNS int AS $$
+BEGIN
+    BEGIN
+        EXECUTE 'COPY (SELECT 1/0) TO ''/dev/null''';
+    EXCEPTION WHEN division_by_zero THEN
+        NULL;
+    END;
+    RAISE EXCEPTION 'error after failed nested copy';
+END $$ LANGUAGE plpgsql VOLATILE;
+COPY (SELECT nested_copy_fail_then_error()) TO '/dev/null';
+
+DROP FUNCTION nested_copy_then_error();
+DROP FUNCTION nested_copy_fail_then_error();
+
+-- Test error handling of COPY (query) TO when the query is rejected before
+-- its executor state is built.
+CREATE TABLE copy_query_read_only (a int) DISTRIBUTED BY (a);
+BEGIN READ ONLY;
+COPY (INSERT INTO copy_query_read_only VALUES (1) RETURNING *) TO STDOUT;
+ROLLBACK;
+DROP TABLE copy_query_read_only;
