@@ -1,0 +1,55 @@
+-- MERGE re-checks a target row that another transaction updates while the
+-- MERGE runs.  Segments do not keep row marks, so that re-check cannot
+-- work: without serialization the MERGE read a foreign source row, treated
+-- the row as no longer matched, and its WHEN NOT MATCHED branch inserted a
+-- duplicate next to the target row.  MERGE takes ExclusiveLock on the
+-- target, so the concurrent update serializes and the race is gone.
+-- Requires gp_enable_global_deadlock_detector=on (gdd/prepare): with the
+-- detector off the no-GDD lock upgrade already serializes DML.
+
+DROP TABLE IF EXISTS merge_gdd_tgt;
+DROP
+DROP TABLE IF EXISTS merge_gdd_src;
+DROP
+CREATE TABLE merge_gdd_tgt (a int, b int, c text) DISTRIBUTED BY (a);
+CREATE
+CREATE TABLE merge_gdd_src (a int, b int, c text) DISTRIBUTED BY (a);
+CREATE
+INSERT INTO merge_gdd_tgt SELECT g, g, 'old' FROM generate_series(1, 60) g;
+INSERT 60
+INSERT INTO merge_gdd_src SELECT g, g + 1000, 'src' FROM generate_series(41, 100) g;
+INSERT 60
+
+1: BEGIN;
+BEGIN
+1: UPDATE merge_gdd_tgt SET c = 'chg' WHERE a BETWEEN 41 AND 50;
+UPDATE 10
+2&: MERGE INTO merge_gdd_tgt t USING merge_gdd_src s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = s.b, c = 'upd' WHEN NOT MATCHED THEN INSERT VALUES (s.a, s.b, 'ins');  <waiting ...>
+1: END;
+END
+2<:  <... completed>
+MERGE 60
+
+-- no duplicated keys; every matched row carries the update
+1: SELECT count(*) FROM (SELECT a FROM merge_gdd_tgt GROUP BY a HAVING count(*) > 1) x;
+ count 
+-------
+ 0     
+(1 row)
+1: SELECT count(*) FROM merge_gdd_tgt WHERE c = 'upd';
+ count 
+-------
+ 20    
+(1 row)
+1: SELECT count(*) FROM merge_gdd_tgt;
+ count 
+-------
+ 100   
+(1 row)
+1q: ... <quitting>
+2q: ... <quitting>
+
+DROP TABLE merge_gdd_tgt;
+DROP
+DROP TABLE merge_gdd_src;
+DROP

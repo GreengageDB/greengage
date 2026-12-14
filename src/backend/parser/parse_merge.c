@@ -111,6 +111,13 @@ transformMergeStmt(ParseState *pstate, MergeStmt *stmt)
 	qry->commandType = CMD_MERGE;
 	qry->hasRecursive = false;
 
+	/*
+	 * CDB: the executor's concurrent-update re-check does not work for MERGE
+	 * on segments (it runs without row marks), so setTargetTable() takes an
+	 * ExclusiveLock on the target to serialize concurrent updates.
+	 */
+	pstate->p_is_merge = true;
+
 	/* process the WITH clause independently of all else */
 	if (stmt->withClause)
 	{
