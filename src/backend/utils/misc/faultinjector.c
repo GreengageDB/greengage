@@ -1041,6 +1041,15 @@ FaultInjector_SetFaultInjection(
 	return status;
 }
 
+/*
+ * sscanf field width for HandleFaultMessage's string fields: the
+ * NAMEDATALEN destinations minus the trailing NUL.
+ */
+#define FAULT_MSG_SCAN_WIDTH 63
+
+StaticAssertDecl(FAULT_MSG_SCAN_WIDTH == NAMEDATALEN - 1,
+				 "fault message scan width must be NAMEDATALEN - 1");
+
 void
 HandleFaultMessage(const char* msg)
 {
@@ -1057,7 +1066,11 @@ HandleFaultMessage(const char* msg)
 	char *result;
 	int len;
 
-	if (sscanf(msg, "faultname=%63s type=%63s ddl='%63[^']' db=%63s table=%63s "
+	if (sscanf(msg, "faultname=%" CppAsString2(FAULT_MSG_SCAN_WIDTH) "s"
+			   " type=%" CppAsString2(FAULT_MSG_SCAN_WIDTH) "s"
+			   " ddl='%" CppAsString2(FAULT_MSG_SCAN_WIDTH) "[^']'"
+			   " db=%" CppAsString2(FAULT_MSG_SCAN_WIDTH) "s"
+			   " table=%" CppAsString2(FAULT_MSG_SCAN_WIDTH) "s "
 			   "start=%d end=%d extra=%d sid=%d nestinglevel=%d",
 			   name, type, ddl, db, table, &start, &end, &extra, &sid, &nestingLevel) != 10)
 		elog(ERROR, "invalid fault message: %s", msg);

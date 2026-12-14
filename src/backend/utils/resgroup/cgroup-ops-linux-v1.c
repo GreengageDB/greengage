@@ -38,6 +38,15 @@
 #include <stdio.h>
 #include <mntent.h>
 
+/*
+ * fscanf field width for the "comps:path" readers below: the buffer is
+ * MAX_CGROUP_PATHLEN * 2, the width must leave room for the trailing NUL.
+ */
+#define CGROUP_HIER_SCAN_WIDTH 511
+
+StaticAssertDecl(CGROUP_HIER_SCAN_WIDTH == MAX_CGROUP_PATHLEN * 2 - 1,
+				 "cgroup hierarchy scan width must match the buffer size");
+
 static CGroupSystemInfo cgroupSystemInfoV1 = {
 		0,
 		""
@@ -217,7 +226,7 @@ detect_component_dirs_v1(void)
 	 *     1:name=systemd:/init.scope
 	 *     0::/init.scope
 	 */
-	while (fscanf(f, "%*d:%511s", buf) != EOF)
+	while (fscanf(f, "%*d:%" CppAsString2(CGROUP_HIER_SCAN_WIDTH) "s", buf) != EOF)
 	{
 		CGroupComponentType components[CGROUP_COMPONENT_COUNT];
 		int			ncomps = 0;
@@ -352,7 +361,7 @@ check_component_hierarchy_v1()
 	 * 1:name=systemd:/init.scope
 	 * 0::/init.scope
 	 */
-	while (fscanf(f, "%*d:%511s", buf) != EOF)
+	while (fscanf(f, "%*d:%" CppAsString2(CGROUP_HIER_SCAN_WIDTH) "s", buf) != EOF)
 	{
 		char       *ptr;
 		char       *tmp;

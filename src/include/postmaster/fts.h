@@ -41,12 +41,15 @@
 
 /*
  * The parse-width variant for HandleFtsMessage's sscanf: bound the
- * message-type token to the size of the destination buffer.
+ * message-type token to the size of the destination buffer.  The width
+ * literal exists separately because the preprocessor cannot evaluate
+ * FTS_MSG_MAX_LEN - 1 inside a stringified format.
  */
-#define FTS_MSG_FORMAT_SAFE "%99s dbid=%d contid=%d"
+#define FTS_MSG_SCAN_WIDTH 99
+#define FTS_MSG_FORMAT_SAFE "%" CppAsString2(FTS_MSG_SCAN_WIDTH) "s dbid=%d contid=%d"
 
-/* the field width above must stay in sync with the buffer size */
-StaticAssertDecl(FTS_MSG_MAX_LEN == 100,
+/* the field width above must leave room for the trailing NUL */
+StaticAssertDecl(FTS_MSG_SCAN_WIDTH == FTS_MSG_MAX_LEN - 1,
 				 "FTS_MSG_FORMAT_SAFE width must be FTS_MSG_MAX_LEN - 1");
 
 #define Natts_fts_message_response 5
