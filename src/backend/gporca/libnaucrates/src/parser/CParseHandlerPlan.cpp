@@ -176,19 +176,41 @@ CParseHandlerPlan::EndElement(const XMLCh *const,  // element_uri,
 	CParseHandlerPhysicalOp *operator_parse_handler =
 		dynamic_cast<CParseHandlerPhysicalOp *>((*this)[0]);
 
-	GPOS_ASSERT(nullptr != operator_parse_handler->CreateDXLNode());
+	// the first child must be the plan's physical operator
+	if (nullptr == operator_parse_handler)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenPhysical));
+	}
+
+	CDXLNode *dxl_plan_root = operator_parse_handler->CreateDXLNode();
+	if (nullptr == dxl_plan_root)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenPhysical));
+	}
 
 	// store constructed child
-	m_dxl_node = operator_parse_handler->CreateDXLNode();
+	m_dxl_node = dxl_plan_root;
 	m_dxl_node->AddRef();
 
 	if (2 == this->Length())
 	{
 		CParseHandlerDirectDispatchInfo *direct_dispatch_info_parse_handler =
 			dynamic_cast<CParseHandlerDirectDispatchInfo *>((*this)[1]);
+		if (nullptr == direct_dispatch_info_parse_handler)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenDirectDispatchInfo));
+		}
+
 		CDXLDirectDispatchInfo *dxl_direct_dispatch_info =
 			direct_dispatch_info_parse_handler->GetDXLDirectDispatchInfo();
-		GPOS_ASSERT(nullptr != dxl_direct_dispatch_info);
+		if (nullptr == dxl_direct_dispatch_info)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenDirectDispatchInfo));
+		}
 
 		dxl_direct_dispatch_info->AddRef();
 		m_dxl_node->SetDirectDispatchInfo(dxl_direct_dispatch_info);
