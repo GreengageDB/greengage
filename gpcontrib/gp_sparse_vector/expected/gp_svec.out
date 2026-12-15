@@ -322,5 +322,29 @@ ERROR:  svec run-length index has a non-positive run length
 SELECT svec_recv_test(decode('000002BD000000020000000200000010000000120000000000000000000000000000000008FFFFFFFFFFFFFF7F08FFFFFFFFFFFFFF7F','hex'));
 ERROR:  svec run lengths do not add up to the total value count
 DROP FUNCTION svec_recv_test(bytea);
+-- size overflow in scalar replication: result sizes and counts are
+-- checked before allocating
+SELECT 0 *|| '{1,1}:{2,3}'::svec;
+ERROR:  svec replication multiplier must be positive
+SELECT 536870912 *|| '{1,1}:{2,3}'::svec;
+ERROR:  svec replication result is too large
+SELECT 268435456 *|| '{1,1}:{2,3}'::svec;
+ERROR:  svec replication result is too large
+-- a valid replication still works
+SELECT 3 *|| '{1,1}:{2,3}'::svec AS replicated;
+         replicated          
+-----------------------------
+ {1,1,1,1,1,1}:{2,3,2,3,2,3}
+(1 row)
+
+-- negative run lengths and overflowing totals are rejected at input
+SELECT '{1,-1}:{2,3}'::svec;
+ERROR:  svec run lengths must be positive
+LINE 1: SELECT '{1,-1}:{2,3}'::svec;
+               ^
+SELECT '{4611686018427387903,4611686018427387903}:{2,3}'::svec;
+ERROR:  svec total value count is too large
+LINE 1: SELECT '{4611686018427387903,4611686018427387903}:{2,3}'::sv...
+               ^
 DROP EXTENSION gp_sparse_vector;
 RESET search_path;

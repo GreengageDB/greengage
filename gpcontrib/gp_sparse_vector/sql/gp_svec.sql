@@ -124,5 +124,18 @@ SELECT svec_recv_test(decode('000002BD000000020000000200000010000000120000000000
 
 DROP FUNCTION svec_recv_test(bytea);
 
+-- size overflow in scalar replication: result sizes and counts are
+-- checked before allocating
+SELECT 0 *|| '{1,1}:{2,3}'::svec;
+SELECT 536870912 *|| '{1,1}:{2,3}'::svec;
+SELECT 268435456 *|| '{1,1}:{2,3}'::svec;
+
+-- a valid replication still works
+SELECT 3 *|| '{1,1}:{2,3}'::svec AS replicated;
+
+-- negative run lengths and overflowing totals are rejected at input
+SELECT '{1,-1}:{2,3}'::svec;
+SELECT '{4611686018427387903,4611686018427387903}:{2,3}'::svec;
+
 DROP EXTENSION gp_sparse_vector;
 RESET search_path;

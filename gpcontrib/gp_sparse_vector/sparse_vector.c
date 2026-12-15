@@ -279,17 +279,33 @@ svec_in(PG_FUNCTION_ARGS)
 	}
 
 	index = makeStringInfo();
-	total_value_count = 0;
-	for (int i=0;i<num_values;i++)
 	{
-		total_value_count+=u_index[i];
-		append_to_rle_index(index,u_index[i]);
+		int64		total = 0;
+
+		for (int i=0;i<num_values;i++)
+		{
+			if (u_index[i] <= 0)
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						 errmsg("svec run lengths must be positive")));
+
+			total += u_index[i];
+			if (total > PG_INT32_MAX)
+				ereport(ERROR,
+						(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+						 errmsg("svec total value count is too large")));
+
+			append_to_rle_index(index,u_index[i]);
+		}
+		total_value_count = (int32_t) total;
 	}
 
 	sdata = makeInplaceSparseData((char *)vals,index->data,
 			num_values*sizeof(double),index->len,FLOAT8OID,
 			num_values,total_value_count);
 	sdata->type_of_data = FLOAT8OID;
+
+	svec_check_counts(sdata);
 
 	result = svec_from_sparsedata(sdata,true);
 	if (total_value_count==1) result->dimension = -1; //Scalar
