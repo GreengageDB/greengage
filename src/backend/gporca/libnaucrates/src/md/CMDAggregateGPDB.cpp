@@ -57,9 +57,9 @@ CMDAggregateGPDB::CMDAggregateGPDB(CMemoryPool *mp, IMDId *mdid,
 //---------------------------------------------------------------------------
 CMDAggregateGPDB::~CMDAggregateGPDB()
 {
-	m_mdid->Release();
-	m_mdid_type_intermediate->Release();
-	m_mdid_type_result->Release();
+	CRefCount::SafeRelease(m_mdid);
+	CRefCount::SafeRelease(m_mdid_type_intermediate);
+	CRefCount::SafeRelease(m_mdid_type_result);
 	GPOS_DELETE(m_mdname);
 	if (nullptr != m_dxl_str)
 	{
