@@ -186,8 +186,8 @@ $$  LANGUAGE plpgsql;
 -- function in select clause
 --   Fails: plpgsql does not support SFRM_Materialize
 select foor(1);
-ERROR:  set-valued function called in context that cannot accept a set
 CONTEXT:  PL/pgSQL function "foor" line 5 at RETURN NEXT
+ERROR:  materialize mode required, but it is not allowed in this context
 -- expanding columns in the select list
 --    Fails: record type not registered
 select (foor(1)).*;
@@ -209,8 +209,8 @@ select * from foor(1) as (fooid int, f2 int);
 -- function over function (executed on master) 
 --    Fails: plpgsql does not support SFRM_Materialize
 select foor(fooid), * from foor(3) as (fooid int, f2 int);
-ERROR:  set-valued function called in context that cannot accept a set
 CONTEXT:  PL/pgSQL function "foor"
+ERROR:  materialize mode required, but it is not allowed in this context
 -- Joining with a table
 select * from foo2, foor(3) z(fooid int, f2 int) where foo2.f2 = z.f2;
  fooid | f2 | fooid | f2 

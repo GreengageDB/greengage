@@ -548,6 +548,17 @@ ERROR:  invalid configuration parameter name "special.weird name"
 DETAIL:  Custom parameter names must be two or more simple identifiers separated by dots.
 SHOW special."weird name";
 ERROR:  unrecognized configuration parameter "special.weird name"
+-- Check what happens when you try to set a "custom" GUC within the
+-- namespace of an extension.
+SET plpgsql.extra_foo_warnings = true;  -- allowed if plpgsql is not loaded yet
+LOAD 'plpgsql';  -- this will throw a warning and delete the variable
+WARNING:  invalid configuration parameter name "plpgsql.extra_foo_warnings", removing it
+DETAIL:  "plpgsql" is now a reserved prefix.
+SET plpgsql.extra_foo_warnings = true;  -- now, it's an error
+ERROR:  invalid configuration parameter name "plpgsql.extra_foo_warnings"
+DETAIL:  "plpgsql" is a reserved prefix.
+SHOW plpgsql.extra_foo_warnings;
+ERROR:  unrecognized configuration parameter "plpgsql.extra_foo_warnings"
 --
 -- Test DISCARD TEMP
 --
@@ -769,8 +780,8 @@ WARNING:  "work_mem": setting is deprecated, and may be removed in a future rele
 WARNING:  "work_mem": setting is deprecated, and may be removed in a future release.
 select myfunc(0);
 WARNING:  "work_mem": setting is deprecated, and may be removed in a future release.
-ERROR:  division by zero
 WARNING:  "work_mem": setting is deprecated, and may be removed in a future release.
+ERROR:  division by zero
 CONTEXT:  SQL statement "SELECT 1/$1"
 PL/pgSQL function myfunc(integer) line 4 at PERFORM
 select current_setting('work_mem');
@@ -838,6 +849,160 @@ set default_with_oids to f;
 -- Should not allow to set it to true.
 set default_with_oids to t;
 ERROR:  tables declared WITH OIDS are not supported
+-- Test GUC categories and flag patterns
+SELECT pg_settings_get_flags(NULL);
+ pg_settings_get_flags 
+-----------------------
+ 
+(1 row)
+
+SELECT pg_settings_get_flags('does_not_exist');
+ pg_settings_get_flags 
+-----------------------
+ 
+(1 row)
+
+CREATE TABLE tab_settings_flags AS SELECT name, category,
+    'EXPLAIN'          = ANY(flags) AS explain,
+    'NO_RESET_ALL'     = ANY(flags) AS no_reset_all,
+    'NO_SHOW_ALL'      = ANY(flags) AS no_show_all,
+    'NOT_IN_SAMPLE'    = ANY(flags) AS not_in_sample,
+    'RUNTIME_COMPUTED' = ANY(flags) AS runtime_computed
+  FROM pg_show_all_settings() AS psas,
+    pg_settings_get_flags(psas.name) AS flags;
+-- Developer GUCs should be flagged with GUC_NOT_IN_SAMPLE:
+SELECT name FROM tab_settings_flags
+  WHERE category = 'Developer Options' AND NOT not_in_sample
+  ORDER BY 1;
+                   name                    
+-------------------------------------------
+ create_restartpoint_on_ckpt_record_replay
+ gp_autostats_allow_nonowner
+ gp_autostats_mode
+ gp_autostats_mode_in_functions
+ gp_autostats_on_change_threshold
+ gp_explain_jit
+ gp_reraise_signal
+ optimizer_control
+(8 rows)
+
+-- Most query-tuning GUCs are flagged as valid for EXPLAIN.
+-- default_statistics_target is an exception.
+SELECT name FROM tab_settings_flags
+  WHERE category ~ '^Query Tuning' AND NOT explain
+  ORDER BY 1;
+                           name                            
+-----------------------------------------------------------
+ enable_groupagg
+ gp_adjust_selectivity_for_outerjoins
+ gp_dynamic_partition_pruning
+ gp_enable_agg_distinct
+ gp_enable_agg_distinct_pruning
+ gp_enable_direct_dispatch
+ gp_enable_fast_sri
+ gp_enable_minmax_optimization
+ gp_enable_multiphase_agg
+ gp_enable_predicate_propagation
+ gp_enable_preunique
+ gp_enable_relsize_collection
+ gp_enable_sort_limit
+ gp_motion_cost_per_row
+ gp_segments_for_planner
+ gp_statistics_pullup_from_child_partition
+ gp_statistics_use_fkeys
+ optimizer
+ optimizer_enable_assert_maxonerow
+ optimizer_enable_associativity
+ optimizer_enable_bitmapscan
+ optimizer_enable_broadcast_nestloop_outer_child
+ optimizer_enable_constant_expression_evaluation
+ optimizer_enable_ctas
+ optimizer_enable_direct_dispatch
+ optimizer_enable_dml
+ optimizer_enable_dml_constraints
+ optimizer_enable_dynamictablescan
+ optimizer_enable_gather_on_segment_for_dml
+ optimizer_enable_groupagg
+ optimizer_enable_hashagg
+ optimizer_enable_hashjoin
+ optimizer_enable_hashjoin_redistribute_broadcast_children
+ optimizer_enable_indexjoin
+ optimizer_enable_indexonlyscan
+ optimizer_enable_indexscan
+ optimizer_enable_master_only_queries
+ optimizer_enable_materialize
+ optimizer_enable_mergejoin
+ optimizer_enable_motion_broadcast
+ optimizer_enable_motion_gather
+ optimizer_enable_motion_redistribute
+ optimizer_enable_motions
+ optimizer_enable_motions_masteronly_queries
+ optimizer_enable_multiple_distinct_aggs
+ optimizer_enable_nljoin
+ optimizer_enable_outerjoin_rewrite
+ optimizer_enable_outerjoin_to_unionall_rewrite
+ optimizer_enable_partition_propagation
+ optimizer_enable_partition_selection
+ optimizer_enable_sort
+ optimizer_enable_streaming_material
+ optimizer_enable_tablescan
+ optimizer_expand_fulljoin
+ optimizer_force_agg_skew_avoidance
+ optimizer_force_comprehensive_join_implementation
+ optimizer_force_multistage_agg
+ optimizer_join_arity_for_associativity_commutativity
+ optimizer_join_order
+ optimizer_join_order_threshold
+ optimizer_metadata_caching
+ optimizer_penalize_skew
+(62 rows)
+
+-- Runtime-computed GUCs should be part of the preset category.
+SELECT name FROM tab_settings_flags
+  WHERE NOT category = 'Preset Options' AND runtime_computed
+  ORDER BY 1;
+ name 
+------
+(0 rows)
+
+-- Preset GUCs are flagged as NOT_IN_SAMPLE.
+SELECT name FROM tab_settings_flags
+  WHERE category = 'Preset Options' AND NOT not_in_sample
+  ORDER BY 1;
+ name 
+------
+(0 rows)
+
+-- NO_SHOW_ALL implies NO_RESET_ALL, and vice-versa.
+SELECT name FROM tab_settings_flags
+  WHERE no_show_all AND NOT no_reset_all
+  ORDER BY 1;
+ name 
+------
+(0 rows)
+
+-- Exceptions are transaction_*.
+SELECT name FROM tab_settings_flags
+  WHERE NOT no_show_all AND no_reset_all
+  ORDER BY 1;
+          name          
+------------------------
+ gp_debug_linger
+ gp_reraise_signal
+ transaction_deferrable
+ transaction_isolation
+ transaction_read_only
+(5 rows)
+
+-- NO_SHOW_ALL implies NOT_IN_SAMPLE.
+SELECT name FROM tab_settings_flags
+  WHERE no_show_all AND NOT not_in_sample
+  ORDER BY 1;
+ name 
+------
+(0 rows)
+
+DROP TABLE tab_settings_flags;
 -- GUC name needs quoting when dispatched to segments (see DispatchSetPGVariable);
 -- "table" is a reserved word, so an unquoted dispatch would be a syntax error there.
 SET "table.foo" = 'curl/7.29.0';

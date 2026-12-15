@@ -64,6 +64,7 @@
 #include "utils/inval.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/snapmgr.h"
 #include "utils/syscache.h"
 #include "utils/varlena.h"
 
@@ -4352,16 +4353,13 @@ ResetTempNamespace(void)
 	result = myTempNamespace;
 
 	/*
-	 * MPP-19973: The shmem exit callback to remove a temp
-	 * namespace may be registered. We need to remove it here as the
-	 * namespace has already been reseted. 
+	 * GGDB_15_MERGE_FIXME: starting from now, cancel_before_shmem_exit()
+	 * may cause errors if there is another callback on top of the one
+	 * that we are removing.
+	 *
+	 * Take this into the account when backporting the rest of the
+	 * cleanup-related patches.
 	 */
-	if (before_shmem_exit_callback_registered)
-	{
-		before_shmem_exit_callback_registered = false;
-		cancel_before_shmem_exit(RemoveTempRelationsCallback, 0);
-	}
-
 	myTempNamespace = InvalidOid;
 	myTempToastNamespace = InvalidOid;
 	myTempNamespaceSubID = InvalidSubTransactionId;
@@ -4388,8 +4386,11 @@ AtEOXact_Namespace(bool isCommit, bool parallel)
 	{
 		if (isCommit)
 		{
-			before_shmem_exit(RemoveTempRelationsCallback, 0);
-			before_shmem_exit_callback_registered = true;
+			if (!before_shmem_exit_callback_registered)
+			{
+				before_shmem_exit(RemoveTempRelationsCallback, 0);
+				before_shmem_exit_callback_registered = true;
+			}
 		}
 		else
 		{
@@ -4575,22 +4576,23 @@ RemoveTempRelationsCallback(int code, Datum arg)
 {
 	before_shmem_exit_callback_registered = false;
 
-	if (DistributedTransactionContext == DTX_CONTEXT_QE_PREPARED)
-	{
-		/*
-		 * MPP-10213: if we're prepared, it is the responsibility of
-		 * someone completing our transaction to clean up the
-		 * temp-relations. We are no longer inside the transaction, so
-		 * the schema entries aren't even visible to us!
-		 */
-		return;
-	}
-
 	if (OidIsValid(myTempNamespace))
 	{
+		if (DistributedTransactionContext == DTX_CONTEXT_QE_PREPARED)
+		{
+			/*
+			 * MPP-10213: if we're prepared, it is the responsibility of
+			 * someone completing our transaction to clean up the
+			 * temp-relations. We are no longer inside the transaction, so
+			 * the schema entries aren't even visible to us!
+			 */
+			return;
+		}
+
 		/* Need to ensure we have a usable transaction. */
 		AbortOutOfAnyTransaction();
 		StartTransactionCommand();
+		PushActiveSnapshot(GetTransactionSnapshot());
 
 		/* 
 		 * Make sure that the schema hasn't been removed. We must do this after
@@ -4608,6 +4610,7 @@ RemoveTempRelationsCallback(int code, Datum arg)
 				 myTempNamespace); 
 		}
 
+		PopActiveSnapshot();
 		CommitTransactionCommand();
 	}
 }

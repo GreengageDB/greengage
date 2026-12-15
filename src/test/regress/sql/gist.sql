@@ -90,6 +90,12 @@ select p from gist_tbl where p <@ box(point(0,0), point(0.5, 0.5))
 order by point(0.101, 0.101) <-> p;
 
 -- Check case with multiple rescans (bug #14641)
+-- GGDB: upstream exercises a k-NN index-only scan rescanned once per row of
+-- the VALUES list, which is what the query was written for (bug #14641).
+-- Greengage cannot plan that: the order-by operand references the outer
+-- query, and a parameter cannot cross a Motion, so bring_to_outer_query()
+-- refuses the ordered index path and the inner side is gathered, materialized
+-- and sorted instead.  The result rows are still upstream's.
 explain (costs off)
 select p from
   (values (box(point(0,0), point(0.5,0.5))),
@@ -166,6 +172,11 @@ where p <@ box(point(5, 5), point(5.3, 5.3));
 explain (verbose, costs off)
 select p from gist_tbl where circle(p,1) @> circle(point(0,0),0.95);
 select p from gist_tbl where circle(p,1) @> circle(point(0,0),0.95);
+
+-- Also check that use_physical_tlist doesn't trigger in such cases.
+explain (verbose, costs off)
+select count(*) from gist_tbl;
+select count(*) from gist_tbl;
 
 -- This case isn't supported, but it should at least EXPLAIN correctly.
 -- GGDB: point(-1,-1) is outside every circle, so all distances are unique.

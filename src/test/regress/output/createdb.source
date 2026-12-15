@@ -225,6 +225,55 @@ select db_dirs(oid) from pg_database where datname = 'db4';
 (0 rows)
 
 set gp_select_invisible=off;
+--
+--CASE 5: error in segment after WAL_LOG copy with non-default tablespace
+--
+select gp_inject_fault('all', 'reset', dbid) from gp_segment_configuration;
+ gp_inject_fault 
+-----------------
+ Success:
+ Success:
+ Success:
+ Success:
+ Success:
+ Success:
+ Success:
+ Success:
+(8 rows)
+
+set allow_in_place_tablespaces = on;
+create tablespace wal_log_ts location '';
+create database wal_log_tpl;
+\! psql -d wal_log_tpl -c "create table t_custom_ts(a int) tablespace wal_log_ts"
+CREATE TABLE
+select gp_inject_fault('create_db_after_wal_log', 'error', dbid)
+from gp_segment_configuration where content=0 and role='p';
+ gp_inject_fault 
+-----------------
+ Success:
+(1 row)
+
+-- should fail after creating database directory in wal_log_ts
+create database db5 template wal_log_tpl strategy = wal_log;
+ERROR:  fault triggered, fault name:'create_db_after_wal_log' fault type:'error'
+select force_mirrors_to_catch_up();
+ force_mirrors_to_catch_up 
+---------------------------
+ 
+(1 row)
+
+-- since this is a failed case, db oid is invisible, however we need it to search
+-- all tablespaces (including wal_log_ts) to check if any db dirs are left over.
+set gp_select_invisible=on;
+select db_dirs(oid) from pg_database where datname = 'db5';
+ db_dirs 
+---------
+(0 rows)
+
+set gp_select_invisible=off;
+drop database wal_log_tpl;
+drop tablespace wal_log_ts;
+reset allow_in_place_tablespaces;
 -- start_ignore
 select gp_inject_fault('all', 'reset', dbid) from gp_segment_configuration;
  gp_inject_fault 

@@ -106,7 +106,13 @@
 #define READ_BOOL_FIELD(fldname) \
 	local_node->fldname = read_str_ptr[0] != 0;  Assert(read_str_ptr[0]==1 || read_str_ptr[0]==0); read_str_ptr++
 
-/* Read a character-string variable */
+/* Read a character-string variable
+ *
+ * The length is -1 for a NULL string and 0 for an empty one.  The read side
+ * must distinguish them: outfast.c used to encode both as 0, which turned
+ * every dispatched empty string (e.g. "CREATE TABLESPACE ... LOCATION ''")
+ * into NULL on the QE.
+ */
 #define READ_STRING_VAR(var) \
 	{ int slen; char * nn = NULL; \
 		memcpy(&slen, read_str_ptr, sizeof(int)); \
@@ -116,6 +122,9 @@
 		    memcpy(nn,read_str_ptr,slen); \
 		    read_str_ptr+=(slen); nn[slen]='\0'; \
 		} \
+		else if (slen == 0) \
+			nn = pstrdup(""); \
+		Assert(slen >= -1); \
 		var = nn;  }
 
 /* Read a character-string field */
@@ -464,6 +473,11 @@ _readAConst(void)
 				memcpy(&ival, read_str_ptr, sizeof(long)); read_str_ptr+=sizeof(long);
 				local_node->val.ival.ival = (int) ival;
 			}
+				break;
+			case T_Boolean:
+				local_node->val.boolval.boolval = read_str_ptr[0] != 0;
+				Assert(read_str_ptr[0] == 1 || read_str_ptr[0] == 0);
+				read_str_ptr++;
 				break;
 			case T_Float:
 			case T_String:
@@ -1657,6 +1671,12 @@ _readValue(NodeTag nt)
 		memcpy(&ival, read_str_ptr, sizeof(long)); read_str_ptr+=sizeof(long);
 		result = (Node *) makeInteger(ival);
 	}
+	else if (nt == T_Boolean)
+	{
+		Assert(read_str_ptr[0] == 1 || read_str_ptr[0] == 0);
+		result = (Node *) makeBoolean(read_str_ptr[0] != 0);
+		read_str_ptr++;
+	}
 	else
 	{
 		int slen;
@@ -1770,8 +1790,8 @@ readNodeBinary(void)
 		return l;
 	}
 
-	if (nt == T_Integer || nt == T_Float || nt == T_String ||
-	   	nt == T_BitString)
+	if (nt == T_Integer || nt == T_Float || nt == T_Boolean ||
+		nt == T_String || nt == T_BitString)
 	{
 		return _readValue(nt);
 	}
@@ -2147,6 +2167,90 @@ readNodeBinary(void)
 			case T_OnConflictExpr:
 				return_value = _readOnConflictExpr();
 				break;
+			case T_JsonFormat:
+				return_value = _readJsonFormat();
+				break;
+			case T_JsonReturning:
+				return_value = _readJsonReturning();
+				break;
+			case T_JsonValueExpr:
+				return_value = _readJsonValueExpr();
+				break;
+			case T_JsonConstructorExpr:
+				return_value = _readJsonConstructorExpr();
+				break;
+			case T_JsonIsPredicate:
+				return_value = _readJsonIsPredicate();
+				break;
+			case T_JsonBehavior:
+				return_value = _readJsonBehavior();
+				break;
+			case T_JsonExpr:
+				return_value = _readJsonExpr();
+				break;
+			case T_JsonCoercion:
+				return_value = _readJsonCoercion();
+				break;
+			case T_JsonItemCoercions:
+				return_value = _readJsonItemCoercions();
+				break;
+			case T_JsonTableParent:
+				return_value = _readJsonTableParent();
+				break;
+			case T_JsonTableSibling:
+				return_value = _readJsonTableSibling();
+				break;
+			case T_JsonOutput:
+				return_value = _readJsonOutput();
+				break;
+			case T_JsonArgument:
+				return_value = _readJsonArgument();
+				break;
+			case T_JsonCommon:
+				return_value = _readJsonCommon();
+				break;
+			case T_JsonFuncExpr:
+				return_value = _readJsonFuncExpr();
+				break;
+			case T_JsonTableColumn:
+				return_value = _readJsonTableColumn();
+				break;
+			case T_JsonTablePlan:
+				return_value = _readJsonTablePlan();
+				break;
+			case T_JsonTable:
+				return_value = _readJsonTable();
+				break;
+			case T_JsonKeyValue:
+				return_value = _readJsonKeyValue();
+				break;
+			case T_JsonParseExpr:
+				return_value = _readJsonParseExpr();
+				break;
+			case T_JsonScalarExpr:
+				return_value = _readJsonScalarExpr();
+				break;
+			case T_JsonSerializeExpr:
+				return_value = _readJsonSerializeExpr();
+				break;
+			case T_JsonObjectConstructor:
+				return_value = _readJsonObjectConstructor();
+				break;
+			case T_JsonArrayConstructor:
+				return_value = _readJsonArrayConstructor();
+				break;
+			case T_JsonArrayQueryConstructor:
+				return_value = _readJsonArrayQueryConstructor();
+				break;
+			case T_JsonAggConstructor:
+				return_value = _readJsonAggConstructor();
+				break;
+			case T_JsonObjectAgg:
+				return_value = _readJsonObjectAgg();
+				break;
+			case T_JsonArrayAgg:
+				return_value = _readJsonArrayAgg();
+				break;
 			case T_GrantStmt:
 				return_value = _readGrantStmt();
 				break;
@@ -2475,6 +2579,15 @@ readNodeBinary(void)
 				break;
 			case T_CommonTableExpr:
 				return_value = _readCommonTableExpr();
+				break;
+			case T_MergeStmt:
+				return_value = _readMergeStmt();
+				break;
+			case T_MergeWhenClause:
+				return_value = _readMergeWhenClause();
+				break;
+			case T_MergeAction:
+				return_value = _readMergeAction();
 				break;
 			case T_RoleSpec:
 				return_value = _readRoleSpec();

@@ -362,8 +362,10 @@ _readQuery(void)
 	READ_NODE_FIELD(rowMarks);
 	READ_NODE_FIELD(setOperations);
 	READ_NODE_FIELD(constraintDeps);
-    READ_NODE_FIELD(withCheckOptions);
-    READ_LOCATION_FIELD(stmt_location);
+	READ_NODE_FIELD(withCheckOptions);
+	READ_NODE_FIELD(mergeActionList);
+	READ_BOOL_FIELD(mergeUseOuterJoin);
+	READ_LOCATION_FIELD(stmt_location);
 	READ_INT_FIELD(stmt_len);
     READ_BOOL_FIELD(parentStmtType);
 
@@ -585,6 +587,59 @@ _readWithClause(void)
 }
 
 /*
+ * Greengage: see the comment above _outMergeStmt() in outfuncs.c.
+ */
+static MergeStmt *
+_readMergeStmt(void)
+{
+	READ_LOCALS(MergeStmt);
+
+	READ_NODE_FIELD(relation);
+	READ_NODE_FIELD(sourceRelation);
+	READ_NODE_FIELD(joinCondition);
+	READ_NODE_FIELD(mergeWhenClauses);
+	READ_NODE_FIELD(withClause);
+
+	READ_DONE();
+}
+
+/*
+ * _readMergeWhenClause
+ */
+static MergeWhenClause *
+_readMergeWhenClause(void)
+{
+	READ_LOCALS(MergeWhenClause);
+
+	READ_BOOL_FIELD(matched);
+	READ_ENUM_FIELD(commandType, CmdType);
+	READ_ENUM_FIELD(override, OverridingKind);
+	READ_NODE_FIELD(condition);
+	READ_NODE_FIELD(targetList);
+	READ_NODE_FIELD(values);
+
+	READ_DONE();
+}
+
+/*
+ * _readMergeAction
+ */
+static MergeAction *
+_readMergeAction(void)
+{
+	READ_LOCALS(MergeAction);
+
+	READ_BOOL_FIELD(matched);
+	READ_ENUM_FIELD(commandType, CmdType);
+	READ_ENUM_FIELD(override, OverridingKind);
+	READ_NODE_FIELD(qual);
+	READ_NODE_FIELD(targetList);
+	READ_NODE_FIELD(updateColnos);
+
+	READ_DONE();
+}
+
+/*
  * _readSetOperationStmt
  */
 static SetOperationStmt *
@@ -646,6 +701,7 @@ _readTableFunc(void)
 {
 	READ_LOCALS(TableFunc);
 
+	READ_ENUM_FIELD(functype, TableFuncType);
 	READ_NODE_FIELD(ns_uris);
 	READ_NODE_FIELD(ns_names);
 	READ_NODE_FIELD(docexpr);
@@ -656,7 +712,9 @@ _readTableFunc(void)
 	READ_NODE_FIELD(colcollations);
 	READ_NODE_FIELD(colexprs);
 	READ_NODE_FIELD(coldefexprs);
+	READ_NODE_FIELD(colvalexprs);
 	READ_BITMAPSET_FIELD(notnulls);
+	READ_NODE_FIELD(plan);
 	READ_INT_FIELD(ordinalitycol);
 	READ_LOCATION_FIELD(location);
 
@@ -773,6 +831,7 @@ _readConstraint(void)
 	READ_STRING_FIELD(cooked_expr);
 	READ_CHAR_FIELD(generated_when);
 
+	READ_BOOL_FIELD(nulls_not_distinct);
 	READ_NODE_FIELD(keys);
 	READ_NODE_FIELD(including);
 
@@ -824,6 +883,7 @@ _readIndexStmt(void)
 	READ_UINT_FIELD(oldCreateSubid);
 	READ_UINT_FIELD(oldFirstRelfilenodeSubid);
 	READ_BOOL_FIELD(unique);
+	READ_BOOL_FIELD(nulls_not_distinct);
 	READ_BOOL_FIELD(primary);
 	READ_BOOL_FIELD(isconstraint);
 	READ_BOOL_FIELD(deferrable);
@@ -2199,6 +2259,429 @@ _readOnConflictExpr(void)
 }
 
 /*
+ * _readJsonFormat
+ */
+static JsonFormat *
+_readJsonFormat(void)
+{
+	READ_LOCALS(JsonFormat);
+
+	READ_ENUM_FIELD(format_type, JsonFormatType);
+	READ_ENUM_FIELD(encoding, JsonEncoding);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonReturning
+ */
+static JsonReturning *
+_readJsonReturning(void)
+{
+	READ_LOCALS(JsonReturning);
+
+	READ_NODE_FIELD(format);
+	READ_OID_FIELD(typid);
+	READ_INT_FIELD(typmod);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonValueExpr
+ */
+static JsonValueExpr *
+_readJsonValueExpr(void)
+{
+	READ_LOCALS(JsonValueExpr);
+
+	READ_NODE_FIELD(raw_expr);
+	READ_NODE_FIELD(formatted_expr);
+	READ_NODE_FIELD(format);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonConstructorExpr
+ */
+static JsonConstructorExpr *
+_readJsonConstructorExpr(void)
+{
+	READ_LOCALS(JsonConstructorExpr);
+
+	READ_NODE_FIELD(args);
+	READ_NODE_FIELD(func);
+	READ_NODE_FIELD(coercion);
+	READ_INT_FIELD(type);
+	READ_NODE_FIELD(returning);
+	READ_BOOL_FIELD(unique);
+	READ_BOOL_FIELD(absent_on_null);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonBehavior
+ */
+static JsonBehavior *
+_readJsonBehavior(void)
+{
+	READ_LOCALS(JsonBehavior);
+
+	READ_ENUM_FIELD(btype, JsonBehaviorType);
+	READ_NODE_FIELD(default_expr);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonExpr
+ */
+static JsonExpr *
+_readJsonExpr(void)
+{
+	READ_LOCALS(JsonExpr);
+
+	READ_ENUM_FIELD(op, JsonExprOp);
+	READ_NODE_FIELD(formatted_expr);
+	READ_NODE_FIELD(result_coercion);
+	READ_NODE_FIELD(format);
+	READ_NODE_FIELD(path_spec);
+	READ_NODE_FIELD(passing_values);
+	READ_NODE_FIELD(passing_names);
+	READ_NODE_FIELD(returning);
+	READ_NODE_FIELD(on_error);
+	READ_NODE_FIELD(on_empty);
+	READ_NODE_FIELD(coercions);
+	READ_ENUM_FIELD(wrapper, JsonWrapper);
+	READ_BOOL_FIELD(omit_quotes);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonTableParent *
+_readJsonTableParent(void)
+{
+	READ_LOCALS(JsonTableParent);
+
+	READ_NODE_FIELD(path);
+	READ_STRING_FIELD(name);
+	READ_NODE_FIELD(child);
+	READ_BOOL_FIELD(outerJoin);
+	READ_INT_FIELD(colMin);
+	READ_INT_FIELD(colMax);
+
+	READ_DONE();
+}
+
+static JsonTableSibling *
+_readJsonTableSibling(void)
+{
+	READ_LOCALS(JsonTableSibling);
+
+	READ_NODE_FIELD(larg);
+	READ_NODE_FIELD(rarg);
+	READ_BOOL_FIELD(cross);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonCoercion
+ */
+static JsonCoercion *
+_readJsonCoercion(void)
+{
+	READ_LOCALS(JsonCoercion);
+
+	READ_NODE_FIELD(expr);
+	READ_BOOL_FIELD(via_populate);
+	READ_BOOL_FIELD(via_io);
+	READ_OID_FIELD(collation);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonItemCoercions
+ */
+static JsonItemCoercions *
+_readJsonItemCoercions(void)
+{
+	READ_LOCALS(JsonItemCoercions);
+
+	READ_NODE_FIELD(null);
+	READ_NODE_FIELD(string);
+	READ_NODE_FIELD(numeric);
+	READ_NODE_FIELD(boolean);
+	READ_NODE_FIELD(date);
+	READ_NODE_FIELD(time);
+	READ_NODE_FIELD(timetz);
+	READ_NODE_FIELD(timestamp);
+	READ_NODE_FIELD(timestamptz);
+	READ_NODE_FIELD(composite);
+
+	READ_DONE();
+}
+
+/*
+ * _readJsonIsPredicate
+ */
+static JsonIsPredicate *
+_readJsonIsPredicate()
+{
+	READ_LOCALS(JsonIsPredicate);
+
+	READ_NODE_FIELD(expr);
+	READ_ENUM_FIELD(value_type, JsonValueType);
+	READ_BOOL_FIELD(unique_keys);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+/*
+ * Greengage: readers for the untransformed SQL/JSON nodes.  See the matching
+ * block in outfuncs.c for why Greengage needs them and upstream does not.
+ */
+static JsonOutput *
+_readJsonOutput(void)
+{
+	READ_LOCALS(JsonOutput);
+
+	READ_NODE_FIELD(typeName);
+	READ_NODE_FIELD(returning);
+
+	READ_DONE();
+}
+
+static JsonArgument *
+_readJsonArgument(void)
+{
+	READ_LOCALS(JsonArgument);
+
+	READ_NODE_FIELD(val);
+	READ_STRING_FIELD(name);
+
+	READ_DONE();
+}
+
+static JsonCommon *
+_readJsonCommon(void)
+{
+	READ_LOCALS(JsonCommon);
+
+	READ_NODE_FIELD(expr);
+	READ_NODE_FIELD(pathspec);
+	READ_STRING_FIELD(pathname);
+	READ_NODE_FIELD(passing);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonFuncExpr *
+_readJsonFuncExpr(void)
+{
+	READ_LOCALS(JsonFuncExpr);
+
+	READ_ENUM_FIELD(op, JsonExprOp);
+	READ_NODE_FIELD(common);
+	READ_NODE_FIELD(output);
+	READ_NODE_FIELD(on_empty);
+	READ_NODE_FIELD(on_error);
+	READ_ENUM_FIELD(wrapper, JsonWrapper);
+	READ_BOOL_FIELD(omit_quotes);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonTableColumn *
+_readJsonTableColumn(void)
+{
+	READ_LOCALS(JsonTableColumn);
+
+	READ_ENUM_FIELD(coltype, JsonTableColumnType);
+	READ_STRING_FIELD(name);
+	READ_NODE_FIELD(typeName);
+	READ_STRING_FIELD(pathspec);
+	READ_STRING_FIELD(pathname);
+	READ_NODE_FIELD(format);
+	READ_ENUM_FIELD(wrapper, JsonWrapper);
+	READ_BOOL_FIELD(omit_quotes);
+	READ_NODE_FIELD(columns);
+	READ_NODE_FIELD(on_empty);
+	READ_NODE_FIELD(on_error);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonTablePlan *
+_readJsonTablePlan(void)
+{
+	READ_LOCALS(JsonTablePlan);
+
+	READ_ENUM_FIELD(plan_type, JsonTablePlanType);
+	READ_ENUM_FIELD(join_type, JsonTablePlanJoinType);
+	READ_NODE_FIELD(plan1);
+	READ_NODE_FIELD(plan2);
+	READ_STRING_FIELD(pathname);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonTable *
+_readJsonTable(void)
+{
+	READ_LOCALS(JsonTable);
+
+	READ_NODE_FIELD(common);
+	READ_NODE_FIELD(columns);
+	READ_NODE_FIELD(plan);
+	READ_NODE_FIELD(on_error);
+	READ_NODE_FIELD(alias);
+	READ_BOOL_FIELD(lateral);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonKeyValue *
+_readJsonKeyValue(void)
+{
+	READ_LOCALS(JsonKeyValue);
+
+	READ_NODE_FIELD(key);
+	READ_NODE_FIELD(value);
+
+	READ_DONE();
+}
+
+static JsonParseExpr *
+_readJsonParseExpr(void)
+{
+	READ_LOCALS(JsonParseExpr);
+
+	READ_NODE_FIELD(expr);
+	READ_NODE_FIELD(output);
+	READ_BOOL_FIELD(unique_keys);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonScalarExpr *
+_readJsonScalarExpr(void)
+{
+	READ_LOCALS(JsonScalarExpr);
+
+	READ_NODE_FIELD(expr);
+	READ_NODE_FIELD(output);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonSerializeExpr *
+_readJsonSerializeExpr(void)
+{
+	READ_LOCALS(JsonSerializeExpr);
+
+	READ_NODE_FIELD(expr);
+	READ_NODE_FIELD(output);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonObjectConstructor *
+_readJsonObjectConstructor(void)
+{
+	READ_LOCALS(JsonObjectConstructor);
+
+	READ_NODE_FIELD(exprs);
+	READ_NODE_FIELD(output);
+	READ_BOOL_FIELD(absent_on_null);
+	READ_BOOL_FIELD(unique);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonArrayConstructor *
+_readJsonArrayConstructor(void)
+{
+	READ_LOCALS(JsonArrayConstructor);
+
+	READ_NODE_FIELD(exprs);
+	READ_NODE_FIELD(output);
+	READ_BOOL_FIELD(absent_on_null);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonArrayQueryConstructor *
+_readJsonArrayQueryConstructor(void)
+{
+	READ_LOCALS(JsonArrayQueryConstructor);
+
+	READ_NODE_FIELD(query);
+	READ_NODE_FIELD(output);
+	READ_NODE_FIELD(format);
+	READ_BOOL_FIELD(absent_on_null);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonAggConstructor *
+_readJsonAggConstructor(void)
+{
+	READ_LOCALS(JsonAggConstructor);
+
+	READ_NODE_FIELD(output);
+	READ_NODE_FIELD(agg_filter);
+	READ_NODE_FIELD(agg_order);
+	READ_NODE_FIELD(over);
+	READ_LOCATION_FIELD(location);
+
+	READ_DONE();
+}
+
+static JsonObjectAgg *
+_readJsonObjectAgg(void)
+{
+	READ_LOCALS(JsonObjectAgg);
+
+	READ_NODE_FIELD(constructor);
+	READ_NODE_FIELD(arg);
+	READ_BOOL_FIELD(absent_on_null);
+	READ_BOOL_FIELD(unique);
+
+	READ_DONE();
+}
+
+static JsonArrayAgg *
+_readJsonArrayAgg(void)
+{
+	READ_LOCALS(JsonArrayAgg);
+
+	READ_NODE_FIELD(constructor);
+	READ_NODE_FIELD(arg);
+	READ_BOOL_FIELD(absent_on_null);
+
+	READ_DONE();
+}
+
+/*
  *	Stuff from pathnodes.h.
  *
  * Mostly we don't need to read planner nodes back in again, but some
@@ -2807,6 +3290,7 @@ _readModifyTable(void)
 	READ_NODE_FIELD(exclRelTlist);
 	READ_BOOL_FIELD(isSplitUpdate);
 	READ_BOOL_FIELD(forceTupleRouting);
+	READ_NODE_FIELD(mergeActionLists);
 
 	READ_DONE();
 }
@@ -3140,6 +3624,7 @@ _readSubqueryScan(void)
 	ReadCommonScan(&local_node->scan);
 
 	READ_NODE_FIELD(subplan);
+	READ_ENUM_FIELD(scanstatus, SubqueryScanStatus);
 
 	READ_DONE();
 }
@@ -4790,6 +5275,12 @@ parseNodeString(void)
 		return_value = _readCTECycleClause();
 	else if (MATCH("COMMONTABLEEXPR", 15))
 		return_value = _readCommonTableExpr();
+	else if (MATCH("MERGESTMT", 10))
+		return_value = _readMergeStmt();
+	else if (MATCH("MERGEWHENCLAUSE", 15))
+		return_value = _readMergeWhenClause();
+	else if (MATCH("MERGEACTION", 11))
+		return_value = _readMergeAction();
 	else if (MATCH("SETOPERATIONSTMT", 16))
 		return_value = _readSetOperationStmt();
 	else if (MATCH("ALIAS", 5))
@@ -5050,6 +5541,63 @@ parseNodeString(void)
         return_value = _readPartitionRangeDatum();
 	else if (MATCHX("PARTITIONCMD"))
 		return_value = _readPartitionCmd();
+	else if (MATCH("JSONFORMAT", 10))
+		return_value = _readJsonFormat();
+	else if (MATCH("JSONRETURNING", 13))
+		return_value = _readJsonReturning();
+	else if (MATCH("JSONVALUEEXPR", 13))
+		return_value = _readJsonValueExpr();
+	else if (MATCH("JSONCTOREXPR", 12))
+		return_value = _readJsonConstructorExpr();
+	else if (MATCH("JSONISPREDICATE", 15))
+		return_value = _readJsonIsPredicate();
+	else if (MATCH("JSONBEHAVIOR", 12))
+		return_value = _readJsonBehavior();
+	else if (MATCH("JSONEXPR", 8))
+		return_value = _readJsonExpr();
+	else if (MATCH("JSONCOERCION", 12))
+		return_value = _readJsonCoercion();
+	else if (MATCH("JSONITEMCOERCIONS", 17))
+		return_value = _readJsonItemCoercions();
+	else if (MATCH("JSONTABPNODE", 12))
+		return_value = _readJsonTableParent();
+	else if (MATCH("JSONTABSNODE", 12))
+		return_value = _readJsonTableSibling();
+	/* Greengage: the untransformed SQL/JSON nodes */
+	else if (MATCHX("JSONOUTPUT"))
+		return_value = _readJsonOutput();
+	else if (MATCHX("JSONARGUMENT"))
+		return_value = _readJsonArgument();
+	else if (MATCHX("JSONCOMMON"))
+		return_value = _readJsonCommon();
+	else if (MATCHX("JSONFUNCEXPR"))
+		return_value = _readJsonFuncExpr();
+	else if (MATCHX("JSONTABLECOLUMN"))
+		return_value = _readJsonTableColumn();
+	else if (MATCHX("JSONTABLEPLAN"))
+		return_value = _readJsonTablePlan();
+	else if (MATCHX("JSONTABLE"))
+		return_value = _readJsonTable();
+	else if (MATCHX("JSONKEYVALUE"))
+		return_value = _readJsonKeyValue();
+	else if (MATCHX("JSONPARSEEXPR"))
+		return_value = _readJsonParseExpr();
+	else if (MATCHX("JSONSCALAREXPR"))
+		return_value = _readJsonScalarExpr();
+	else if (MATCHX("JSONSERIALIZEEXPR"))
+		return_value = _readJsonSerializeExpr();
+	else if (MATCHX("JSONOBJECTCTOR"))
+		return_value = _readJsonObjectConstructor();
+	else if (MATCHX("JSONARRAYCTOR"))
+		return_value = _readJsonArrayConstructor();
+	else if (MATCHX("JSONARRAYQUERYCTOR"))
+		return_value = _readJsonArrayQueryConstructor();
+	else if (MATCHX("JSONAGGCTOR"))
+		return_value = _readJsonAggConstructor();
+	else if (MATCHX("JSONOBJECTAGG"))
+		return_value = _readJsonObjectAgg();
+	else if (MATCHX("JSONARRAYAGG"))
+		return_value = _readJsonArrayAgg();
 
 	/* GPDB additions */
 	else if (MATCHX("A_ARRAYEXPR"))

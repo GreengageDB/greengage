@@ -207,6 +207,13 @@ LINE 1: select count(*) from bad_whois;
 drop external table bad_whois;
 ERROR:  foreign table "bad_whois" does not exist
 --
+-- HEADER MATCH is not supported for external tables
+--
+create external table bad_header_match (a int)
+location ('gpfdist://@hostname@:7070/exttab1/whois.csv')
+format 'CSV' (header = 'match');
+ERROR:  HEADER MATCH is not supported for external tables
+--
 -- try a bad location
 --
 create external table badt1 (x text)

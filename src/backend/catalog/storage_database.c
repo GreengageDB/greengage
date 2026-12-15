@@ -5,7 +5,9 @@
 #include "catalog/storage_database.h"
 #include "common/relpath.h"
 #include "utils/faultinjector.h"
+#include "storage/bufmgr.h"
 #include "storage/lmgr.h"
+#include "storage/md.h"
 
 typedef struct PendingDbDelete
 {
@@ -164,6 +166,21 @@ static void
 dropDatabaseDirectory(DbDirNode *deldb, bool isRedo)
 {
 	char *dbpath = GetDatabasePath(deldb->database, deldb->tablespace);
+
+	/*
+	 * Drop pages for this database that are in the shared buffer cache, and
+	 * forget any pending fsync requests for its files, before removing the
+	 * directory.  A failed CREATE DATABASE that copied its blocks through
+	 * shared buffers (strategy = wal_log) leaves dirty buffers of the
+	 * never-committed database behind; once the directory is gone, every
+	 * later checkpoint would fail trying to write them.  This mirrors what
+	 * upstream's createdb_failure_callback does for the non-two-phase path.
+	 * In recovery there are no buffers yet and at commit (movedb) the caller
+	 * has already dropped them, so this is a no-op there.
+	 */
+	DropDatabaseBuffers(deldb->database);
+	ForgetDatabaseSyncRequests(deldb->database);
+
 	/*
 	 * Remove files from the old tablespace
 	 */

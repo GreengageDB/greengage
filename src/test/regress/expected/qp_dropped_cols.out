@@ -15024,6 +15024,80 @@ SELECT * FROM ds_main, non_part2 WHERE ds_main.c = non_part2.e AND a IN ( SELECT
  8 | 9 | 10 | 10 | 11
 (8 rows)
 
+-- Test for dropping distribution column via DROP TYPE..CASCADE
+-- ensure the distribution policy for the table is updated
+-- and the DML queries on the table work as expected for both
+-- partitioned and non-partitioned tables 
+CREATE DOMAIN int_new AS int;
+CREATE TABLE dist_key_dropped (a int_new, b int) DISTRIBUTED BY(a);
+CREATE TABLE dist_key_dropped_pt (a int_new, b int) DISTRIBUTED BY(a)
+PARTITION BY RANGE(b)
+  (PARTITION p1 START(0) END(5),
+   PARTITION p2 START(6) END(10));
+INSERT INTO dist_key_dropped VALUES(1, 1);
+INSERT INTO dist_key_dropped VALUES(2, 2);
+INSERT INTO dist_key_dropped_pt VALUES(1, 1);
+INSERT INTO dist_key_dropped_pt VALUES(2, 6);
+DROP TYPE int_new CASCADE;
+NOTICE:  drop cascades to 4 other objects
+DETAIL:  drop cascades to column a of table dist_key_dropped
+drop cascades to column a of table dist_key_dropped_pt
+drop cascades to column a of table dist_key_dropped_pt_1_prt_p1
+drop cascades to column a of table dist_key_dropped_pt_1_prt_p2
+\d dist_key_dropped
+     Table "qp_dropped_cols.dist_key_dropped"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ b      | integer |           |          | 
+Distributed randomly
+
+\d dist_key_dropped_pt
+Partitioned table "qp_dropped_cols.dist_key_dropped_pt"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ b      | integer |           |          | 
+Partition key: RANGE (b)
+Number of partitions: 2 (Use \d+ to list them.)
+Distributed randomly
+
+\d dist_key_dropped_pt_1_prt_p1
+Table "qp_dropped_cols.dist_key_dropped_pt_1_prt_p1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ b      | integer |           |          | 
+Partition of: dist_key_dropped_pt FOR VALUES FROM (0) TO (5)
+Distributed randomly
+
+\d dist_key_dropped_pt_1_prt_p2
+Table "qp_dropped_cols.dist_key_dropped_pt_1_prt_p2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ b      | integer |           |          | 
+Partition of: dist_key_dropped_pt FOR VALUES FROM (6) TO (10)
+Distributed randomly
+
+INSERT INTO dist_key_dropped VALUES(10);
+INSERT INTO dist_key_dropped_pt VALUES(7);
+UPDATE dist_key_dropped SET b=11 where b=1;
+UPDATE dist_key_dropped_pt SET b=2 where b=1;
+SELECT * FROM dist_key_dropped;
+ b  
+----
+ 10
+ 11
+  2
+(3 rows)
+
+SELECT * FROM dist_key_dropped_pt;
+ b 
+---
+ 6
+ 7
+ 2
+(3 rows)
+
+DELETE FROM dist_key_dropped WHERE b=2;
+DELETE FROM dist_key_dropped_pt WHERE b=6;
 -- As of this writing, pg_dump creates an invalid dump for some of the tables
 -- here. See https://github.com/greenplum-db/gpdb/issues/3598. So we must drop
 -- the tables, or the pg_upgrade test fails.

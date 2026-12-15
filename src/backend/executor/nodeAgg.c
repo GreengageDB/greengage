@@ -552,7 +552,7 @@ initialize_phase(AggState *aggstate, int newphase)
 												  sortnode->collations,
 												  sortnode->nullsFirst,
 												  PlanStateOperatorMemKB((PlanState *) aggstate),
-												  NULL, false);
+												  NULL, TUPLESORT_NONE);
 	}
 
 	aggstate->current_phase = newphase;
@@ -629,7 +629,7 @@ initialize_aggregate(AggState *aggstate, AggStatePerTrans pertrans,
 									  pertrans->sortOperators[0],
 									  pertrans->sortCollations[0],
 									  pertrans->sortNullsFirst[0],
-									  PlanStateOperatorMemKB((PlanState *) aggstate), NULL, false);
+									  PlanStateOperatorMemKB((PlanState *) aggstate), NULL, TUPLESORT_NONE);
 		}
 		else
 			pertrans->sortstates[aggstate->current_set] =
@@ -639,7 +639,7 @@ initialize_aggregate(AggState *aggstate, AggStatePerTrans pertrans,
 									 pertrans->sortOperators,
 									 pertrans->sortCollations,
 									 pertrans->sortNullsFirst,
-									 PlanStateOperatorMemKB((PlanState *) aggstate), NULL, false);
+									 PlanStateOperatorMemKB((PlanState *) aggstate), NULL, TUPLESORT_NONE);
 	}
 
 	/*

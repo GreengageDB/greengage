@@ -683,6 +683,11 @@ transformFormatOpts(char formattype, List *formatOpts, int numcols, bool iswrita
 					 errmsg("using no delimiter is only possible for a single column table")));
 		}
 
+		if (cstate_opts.header_line == COPY_HEADER_MATCH)
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("HEADER MATCH is not supported for external tables")));
+
 		if (cstate_opts.header_line)
 		{
 			if (Gp_role == GP_ROLE_DISPATCH)

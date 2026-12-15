@@ -307,12 +307,23 @@ setTargetTable(ParseState *pstate, RangeVar *relation,
 		pstate->p_target_relation = table_openrv(relation, RowExclusiveLock);
 		cancel_parser_errposition_callback(&pcbstate);
 	}
+	else if (pstate->p_is_merge)
+	{
+		/*
+		 * CDB: MERGE re-checks a concurrently updated target row with
+		 * EvalPlanQual(), and the segments do not keep row marks, so that
+		 * re-check cannot work.  Take ExclusiveLock on the target to
+		 * serialize concurrent updates, like the no-GDD path does for
+		 * UPDATE/DELETE.
+		 */
+		pstate->p_target_relation = parserOpenTable(pstate, relation, ExclusiveLock, &lockUpgraded);
+	}
 	else
 	{
 		pstate->p_target_relation = parserOpenTable(pstate, relation, RowExclusiveLock, &lockUpgraded);
 	}
 
-	lockmode = lockUpgraded ? ExclusiveLock : RowExclusiveLock;
+	lockmode = (lockUpgraded || pstate->p_is_merge) ? ExclusiveLock : RowExclusiveLock;
 
 	if (Gp_role == GP_ROLE_DISPATCH &&
 		pstate->p_is_insert &&
@@ -908,7 +919,9 @@ transformRangeTableFunc(ParseState *pstate, RangeTableFunc *rtf)
 	char	  **names;
 	int			colno;
 
-	/* Currently only XMLTABLE is supported */
+	/* Currently only XMLTABLE and JSON_TABLE are supported */
+
+	tf->functype = TFT_XMLTABLE;
 	constructName = "XMLTABLE";
 	docType = XMLOID;
 
@@ -1312,13 +1325,17 @@ transformFromClauseItem(ParseState *pstate, Node *n,
 		rtr->rtindex = nsitem->p_rtindex;
 		return (Node *) rtr;
 	}
-	else if (IsA(n, RangeTableFunc))
+	else if (IsA(n, RangeTableFunc) || IsA(n, JsonTable))
 	{
 		/* table function is like a plain relation */
 		RangeTblRef *rtr;
 		ParseNamespaceItem *nsitem;
 
-		nsitem = transformRangeTableFunc(pstate, (RangeTableFunc *) n);
+		if (IsA(n, RangeTableFunc))
+			nsitem = transformRangeTableFunc(pstate, (RangeTableFunc *) n);
+		else
+			nsitem = transformJsonTable(pstate, (JsonTable *) n);
+
 		*top_nsitem = nsitem;
 		*namespace = list_make1(nsitem);
 		rtr = makeNode(RangeTblRef);
