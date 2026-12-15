@@ -1459,6 +1459,17 @@ SELECT COUNT(*) AS "#mum"
 FROM bla WHERE s = 'Mum' \;               -- no mum here
 SELECT * FROM bla ORDER BY 1;
 
+/*
+ * GGDB_15_MERGE_FIXME: Commit these changes, otherwise, forced
+ * gang termination at the end of the session will break
+ * temporary tables cleanup.
+ *
+ * This bug is not related to this test, and it is partially solved
+ * in 465f4699b84930f439b75d1118657530e38414a1, so let's wait
+ * till we start porting existing fixes.
+ */
+COMMIT;
+
 -- reset all
 \set AUTOCOMMIT on
 \set ON_ERROR_ROLLBACK off
