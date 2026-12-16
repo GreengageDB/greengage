@@ -342,6 +342,20 @@ readPacket(MotionConn *conn, ChunkTransportState *transportStates)
 	{
 		memcpy(&conn->msgSize, conn->msgPos, sizeof(uint32));
 		gotHeader = true;
+
+		/*
+		 * msgSize is wire-controlled: it must fit the receive buffer,
+		 * which is allocated with Gp_max_packet_size bytes.  RecvTupleChunk
+		 * bounds its chunk parsing by msgSize, so a larger claim would
+		 * drive reads past the buffer.
+		 */
+		if (conn->msgSize > Gp_max_packet_size)
+			ereport(ERROR,
+					(errcode(ERRCODE_GP_INTERCONNECTION_ERROR),
+					 errmsg("interconnect error parsing message"),
+					 errdetail("msgSize %d exceeds maximum packet size %d",
+							   conn->msgSize, Gp_max_packet_size)));
+
 		if (conn->recvBytes >= conn->msgSize)
 		{
 #ifdef AMS_VERBOSE_LOGGING
@@ -451,6 +465,14 @@ readPacket(MotionConn *conn, ChunkTransportState *transportStates)
 				/* got the header */
 				memcpy(&conn->msgSize, conn->msgPos, sizeof(uint32));
 				gotHeader = true;
+
+				/* same wire-claimed size check as the fast path above */
+				if (conn->msgSize > Gp_max_packet_size)
+					ereport(ERROR,
+							(errcode(ERRCODE_GP_INTERCONNECTION_ERROR),
+							 errmsg("interconnect error parsing message"),
+							 errdetail("msgSize %d exceeds maximum packet size %d",
+									   conn->msgSize, Gp_max_packet_size)));
 			}
 			conn->recvBytes = bytesRead;
 
