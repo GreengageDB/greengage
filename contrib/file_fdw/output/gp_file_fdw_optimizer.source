@@ -162,27 +162,28 @@ create table flt (a int) distributed by (a);
 insert into flt values (21), (22);
 analyze flt;
 explain (costs off) select * from part4 p join flt f on p.b = f.a where p.b > 5;
-                              QUERY PLAN                              
-----------------------------------------------------------------------
+                             QUERY PLAN                              
+---------------------------------------------------------------------
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Hash Join
          Hash Cond: (p.b = f.a)
-         ->  Result
-               Filter: (p.b > 5)
-               ->  Append
-                     ->  Dynamic Seq Scan on part4 p
-                           Number of partitions to scan: 2 (out of 4)
-                     ->  Dynamic Foreign Scan on part4 p
-                           Number of partitions to scan: 1 (out of 4)
-                     ->  Dynamic Foreign Scan on part4 p
-                           Number of partitions to scan: 1 (out of 4)
+         ->  Append
+               ->  Dynamic Seq Scan on part4 p
+                     Number of partitions to scan: 2 (out of 4)
+                     Filter: (b > 5)
+               ->  Dynamic Foreign Scan on part4 p
+                     Filter: (b > 5)
+                     Number of partitions to scan: 1 (out of 4)
+               ->  Dynamic Foreign Scan on part4 p
+                     Filter: (b > 5)
+                     Number of partitions to scan: 1 (out of 4)
          ->  Hash
                ->  Partition Selector (selector id: $0)
                      ->  Broadcast Motion 3:3  (slice2; segments: 3)
                            ->  Seq Scan on flt f
                                  Filter: (a > 5)
  Optimizer: GPORCA
-(18 rows)
+(19 rows)
 
 -- cleanup
 drop table part4 cascade;
