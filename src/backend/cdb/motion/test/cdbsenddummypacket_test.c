@@ -384,6 +384,17 @@ make_chunk(uint32 chunk_length, uint16 tc_type)
 	return item;
 }
 
+/* make_chunk, plus bodylen payload bytes after the chunk header. */
+static TupleChunkListItem
+make_chunk_body(uint32 chunk_length, uint16 tc_type, const void *body,
+				int bodylen)
+{
+	TupleChunkListItem item = make_chunk(chunk_length, tc_type);
+
+	memcpy(item->chunk_data + TUPLE_CHUNK_HEADER_SIZE, body, bodylen);
+	return item;
+}
+
 /* Assert CvtChunksToTup raises ERROR with the expected code and message. */
 static void
 expect_cvt_error(TupleChunkList tcList, int expected_code,
@@ -478,6 +489,76 @@ test_cvt_chunks_valid_lengths_reach_type_check(void **state)
 }
 
 /*
+ * Tuple-body length guards: these fire while reading serData, before any
+ * tuple materialization, so no TupleDesc is needed.  A TC_WHOLE chunk
+ * whose payload is just a length field (or two) reaches them directly.
+ */
+
+/* Negative tupbodylen (not the record-cache magic). */
+static void
+test_cvt_chunks_negative_tupbodylen(void **state)
+{
+	TupleChunkListData tcList;
+	int32		body = -5;
+
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = make_chunk_body(TUPLE_CHUNK_HEADER_SIZE + (uint32) sizeof(int32),
+									 TC_WHOLE, &body, sizeof(body));
+	tcList.num_chunks = 1;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "invalid tuple body length %d (received %d bytes)");
+}
+
+/* tupbodylen larger than the received payload. */
+static void
+test_cvt_chunks_oversized_tupbodylen(void **state)
+{
+	TupleChunkListData tcList;
+	int32		body = 1000;
+
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = make_chunk_body(TUPLE_CHUNK_HEADER_SIZE + (uint32) sizeof(int32),
+									 TC_WHOLE, &body, sizeof(body));
+	tcList.num_chunks = 1;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "invalid tuple body length %d (received %d bytes)");
+}
+
+/* Record-cache magic with no room for the cache size field. */
+static void
+test_cvt_chunks_record_cache_too_short(void **state)
+{
+	TupleChunkListData tcList;
+	int32		body = -1;	/* RECORD_CACHE_MAGIC_TUPLEN */
+
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = make_chunk_body(TUPLE_CHUNK_HEADER_SIZE + (uint32) sizeof(int32),
+									 TC_WHOLE, &body, sizeof(body));
+	tcList.num_chunks = 1;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "serialized record type cache is too short: %d bytes");
+}
+
+/* Record-cache size exceeding the remaining payload. */
+static void
+test_cvt_chunks_record_cache_oversized(void **state)
+{
+	TupleChunkListData tcList;
+	int32		body[2] = {-1, 1000};	/* magic, then bogus cache size */
+
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = make_chunk_body(TUPLE_CHUNK_HEADER_SIZE + (uint32) sizeof(body),
+									 TC_WHOLE, body, sizeof(body));
+	tcList.num_chunks = 1;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "record type cache size %d exceeds received data (%d bytes)");
+}
+
+/*
  * Test if IPv6 is supported.
  *
  * Sometimes even if IPv6 socket is successfully created it is not possible
@@ -522,6 +603,10 @@ main(int argc, char* argv[])
 			unit_test(test_cvt_chunks_partial_start_length_below_header),
 			unit_test(test_cvt_chunks_partial_end_length_below_header),
 			unit_test(test_cvt_chunks_valid_lengths_reach_type_check),
+			unit_test(test_cvt_chunks_negative_tupbodylen),
+			unit_test(test_cvt_chunks_oversized_tupbodylen),
+			unit_test(test_cvt_chunks_record_cache_too_short),
+			unit_test(test_cvt_chunks_record_cache_oversized),
 		};
 
 		if (run_tests(guard_tests) != 0)
