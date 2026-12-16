@@ -1738,6 +1738,17 @@ DatumStreamBlockRead_AdvanceDenseDelta(DatumStreamBlockRead * dsr)
 			d = dsr->datump + dsr->typeInfo.datumlen;
 		}
 
+		/*
+		 * The datum is read from the block's data area before Advance's
+		 * own bounds checks run; check it fits here.
+		 */
+		if (d < dsr->datum_beginp || d > dsr->datum_afterp - dsr->typeInfo.datumlen)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream block delta base item exceeds the data area"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+
 		memcpy(&dsr->delta_datum_p, d, dsr->typeInfo.datumlen);
 
 		return DELTA_COMPRESSION_NOT_APPLIED;
