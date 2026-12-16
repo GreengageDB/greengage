@@ -2876,7 +2876,6 @@ CTranslatorDXLToExpr::PexprScalarFunc(const CDXLNode *pdxlnFunc)
 	COperator *pop = NULL;
 
 	IMDId *mdid_func = pdxlopFuncExpr->FuncMdId();
-	mdid_func->AddRef();
 	const IMDFunction *pmdfunc = m_pmda->RetrieveFunc(mdid_func);
 
 	IMDId *mdid_return_type = pdxlopFuncExpr->ReturnTypeMdId();
@@ -2922,12 +2921,14 @@ CTranslatorDXLToExpr::PexprScalarFunc(const CDXLNode *pdxlnFunc)
 		}
 		else
 		{
+			mdid_func->AddRef();
 			pop = GPOS_NEW(m_mp) CScalarCast(m_mp, mdid_return_type, mdid_func,
 											 pmdcast->IsBinaryCoercible());
 		}
 	}
 	else
 	{
+		mdid_func->AddRef();
 		pop = GPOS_NEW(m_mp) CScalarFunc(
 			m_mp, mdid_func, mdid_return_type, pdxlopFuncExpr->TypeModifier(),
 			GPOS_NEW(m_mp) CWStringConst(
