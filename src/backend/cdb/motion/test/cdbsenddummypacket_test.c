@@ -29,12 +29,35 @@ bool __wrap_errstart(int elevel, const char *domain);
  * WRAPPERS
  */
 
-int __wrap_errcode(int sqlerrcode)  {return 0;}
+/* Error capture for the guard tests: record ereport(ERROR) fields and
+ * turn the ERROR into a PG_RE_THROW() the tests catch with PG_TRY.
+ * LOG and below stays silent. */
+static int	reported_elevel = 0;
+static int	reported_sqlerrcode = 0;
+static char reported_errmsg[256];
+
+int __wrap_errcode(int sqlerrcode)  { reported_sqlerrcode = sqlerrcode; return 0;}
 int __wrap_errdetail(const char *fmt,...) { return 0; }
-int __wrap_errmsg(const char *fmt,...) { return 0; }
+int __wrap_errmsg(const char *fmt,...)
+{
+	snprintf(reported_errmsg, sizeof(reported_errmsg), "%s", fmt);
+	return 0;
+}
 void __wrap_elog_start(const char *filename, int lineno, const char *funcname) {}
-void __wrap_errfinish(int dummy __attribute__((unused)),...) {}
-bool __wrap_errstart(int elevel, const char *domain){ return false;}
+void __wrap_errfinish(int dummy __attribute__((unused)),...)
+{
+	if (reported_elevel >= ERROR)
+		PG_RE_THROW();
+}
+bool __wrap_errstart(int elevel, const char *domain)
+{
+	if (elevel >= ERROR)
+	{
+		reported_elevel = elevel;
+		return true;
+	}
+	return false;
+}
 
 void
 __wrap_write_log(const char *fmt,...)
@@ -341,6 +364,120 @@ test_send_dummy_packet_ipv6_to_wildcard(void **state)
 
 
 /*
+ * Guard tests for CvtChunksToTup(): the malformed-packet length checks
+ * fire before any descriptor use, so crafted chunks and a zeroed
+ * SerTupInfo are enough.
+ */
+
+static MemoryContext exception_cxt;
+
+/* Build one chunk list item with the given chunk_length and header type. */
+static TupleChunkListItem
+make_chunk(uint32 chunk_length, uint16 tc_type)
+{
+	TupleChunkListItem item = palloc0(sizeof(TupleChunkListItemData) + 64);
+	uint16		v = tc_type;
+
+	memset(item->chunk_data, 0, sizeof(uint16));
+	memcpy(item->chunk_data + 2, &v, sizeof(uint16));
+	item->chunk_length = chunk_length;
+	return item;
+}
+
+/* Assert CvtChunksToTup raises ERROR with the expected code and message. */
+static void
+expect_cvt_error(TupleChunkList tcList, int expected_code,
+				 const char *expected_msg)
+{
+	MemoryContext oldcxt = MemoryContextSwitchTo(exception_cxt);
+	SerTupInfo	serInfo;
+
+	memset(&serInfo, 0, sizeof(serInfo));
+	reported_elevel = 0;
+	reported_sqlerrcode = 0;
+	reported_errmsg[0] = '\0';
+
+	PG_TRY();
+	{
+		(void) CvtChunksToTup(tcList, &serInfo, NULL);
+	}
+	PG_CATCH();
+	{
+		MemoryContextSwitchTo(exception_cxt);
+		FlushErrorState();
+	}
+	PG_END_TRY();
+
+	MemoryContextSwitchTo(oldcxt);
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, expected_code);
+	assert_string_equal(reported_errmsg, expected_msg);
+}
+
+/* TC_WHOLE chunk shorter than its own header: negative payload length. */
+static void
+test_cvt_chunks_whole_chunk_length_below_header(void **state)
+{
+	TupleChunkListData tcList;
+
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = make_chunk(TUPLE_CHUNK_HEADER_SIZE - 1, TC_WHOLE);
+	tcList.num_chunks = 1;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "serialized tuple data is too short: %d bytes");
+}
+
+/* TC_PARTIAL_START whose first chunk is shorter than the header. */
+static void
+test_cvt_chunks_partial_start_length_below_header(void **state)
+{
+	TupleChunkListData tcList;
+
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = make_chunk(TUPLE_CHUNK_HEADER_SIZE - 1, TC_PARTIAL_START);
+	tcList.num_chunks = 1;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "chunk length %d is smaller than the chunk header");
+}
+
+/* A well-formed first chunk, then a TC_PARTIAL_END below the header size. */
+static void
+test_cvt_chunks_partial_end_length_below_header(void **state)
+{
+	TupleChunkListData tcList;
+	TupleChunkListItem first = make_chunk(TUPLE_CHUNK_HEADER_SIZE + 2, TC_PARTIAL_START);
+	TupleChunkListItem second = make_chunk(TUPLE_CHUNK_HEADER_SIZE - 2, TC_PARTIAL_END);
+
+	first->p_next = second;
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = first;
+	tcList.num_chunks = 2;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "chunk length %d is smaller than the chunk header");
+}
+
+/* Valid lengths, wrong chunk types: the length guards must not fire. */
+static void
+test_cvt_chunks_valid_lengths_reach_type_check(void **state)
+{
+	TupleChunkListData tcList;
+	TupleChunkListItem first = make_chunk(TUPLE_CHUNK_HEADER_SIZE + 2, TC_PARTIAL_START);
+	TupleChunkListItem second = make_chunk(TUPLE_CHUNK_HEADER_SIZE + 2, TC_WHOLE);
+
+	first->p_next = second;
+	memset(&tcList, 0, sizeof(tcList));
+	tcList.p_first = first;
+	tcList.num_chunks = 2;
+
+	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
+					 "last chunk of collection must have type TC_PARTIAL_END");
+}
+
+/*
  * Test if IPv6 is supported.
  *
  * Sometimes even if IPv6 socket is successfully created it is not possible
@@ -371,6 +508,25 @@ main(int argc, char* argv[])
 	cmockery_parse_arguments(argc, argv);
 
 	log_min_messages = DEBUG1;
+
+	MemoryContextInit();
+	exception_cxt = AllocSetContextCreate(TopMemoryContext,
+										  "mock error handling context",
+										  ALLOCSET_DEFAULT_MINSIZE,
+										  ALLOCSET_DEFAULT_INITSIZE,
+										  ALLOCSET_DEFAULT_MAXSIZE);
+
+	{
+		const UnitTest guard_tests[] = {
+			unit_test(test_cvt_chunks_whole_chunk_length_below_header),
+			unit_test(test_cvt_chunks_partial_start_length_below_header),
+			unit_test(test_cvt_chunks_partial_end_length_below_header),
+			unit_test(test_cvt_chunks_valid_lengths_reach_type_check),
+		};
+
+		if (run_tests(guard_tests) != 0)
+			return 1;
+	}
 
 	start_receiver();
 
