@@ -194,10 +194,10 @@ as usual:
   These defaults also reach processes that `gpinitsystem` starts over ssh
   without your environment. `ASAN_OPTIONS` overrides them flag by flag.
 * `make install` writes `$GPHOME/etc/environment.d/50-asan.conf`, which
-  `greengage_path.sh` sources on every host. It preloads the GCC sanitizer
-  runtime, because the management tools load the instrumented libpq into
-  Python through psycopg2, and turns off leak checking for the
-  uninstrumented programs that now run with it.
+  `greengage_path.sh` sources on every host. The management tools load the
+  instrumented libpq into Python through psycopg2, so the file sets
+  `verify_asan_link_order=0` -- preloading the runtime would deadlock
+  tools such as `ps` -- and turns off leak checking for them.
 
 Reports go to standard error, so they end up in the server logs (`log/` and
 `pg_log/` in the data directories) and in test output. Search for
