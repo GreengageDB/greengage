@@ -641,8 +641,10 @@ DatumStreamBlockRead_ResetDense(DatumStreamBlockRead * dsr)
 	dsr->datum_afterp = NULL;
 	dsr->rle_compress_beginp = NULL;
 	dsr->rle_repeatcountsp = NULL;
+	dsr->rle_repeatcounts_endp = NULL;
 	dsr->delta_beginp = NULL;
 	dsr->delta_deltasp = NULL;
+	dsr->delta_deltas_endp = NULL;
 	*(Datum *) &dsr->delta_datum_p = 0;
 
 	dsr->buffer_beginp = NULL;
@@ -675,6 +677,7 @@ DatumStreamBlockRead_GetReadyDense(
 								   int32 * adjustedRowCount)
 {
 	uint8	   *p;
+	uint8	   *buffer_endp = buffer + bufferSize;
 
 	int32		unalignedHeaderSize;
 	int32		alignedHeaderSize;
@@ -734,8 +737,27 @@ DatumStreamBlockRead_GetReadyDense(
 	dsr->logical_row_count = blockDense->logical_row_count;
 	Assert(dsr->logical_row_count == rowCount);
 
+	/* the row count is block-controlled and feeds the NULL bit-map sizing */
+	if (dsr->logical_row_count < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("bad datum stream Dense block row count %d",
+						dsr->logical_row_count),
+				 errdetail_datumstreamblockread(dsr),
+				 errcontext_datumstreamblockread(dsr)));
+
 	dsr->physical_datum_count = blockDense->physical_datum_count;
 	dsr->physical_data_size = blockDense->physical_data_size;
+
+	/* the physical counts and sizes are block-controlled */
+	if (dsr->physical_datum_count < 0 || dsr->physical_data_size < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("bad datum stream Dense block physical datum count %d or data size %d",
+						dsr->physical_datum_count,
+						dsr->physical_data_size),
+				 errdetail_datumstreamblockread(dsr),
+				 errcontext_datumstreamblockread(dsr)));
 
 	p += sizeof(DatumStreamBlock_Dense);
 
@@ -745,10 +767,27 @@ DatumStreamBlockRead_GetReadyDense(
 		rleExtension = (DatumStreamBlock_Rle_Extension *) p;
 		p += sizeof(DatumStreamBlock_Rle_Extension);
 
+		if (p > buffer_endp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Dense block truncated at the RLE header extension"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+
 		dsr->rle_norepeats_null_bitmap_count = rleExtension->norepeats_null_bitmap_count;
 		dsr->rle_compress_bitmap_count = rleExtension->compress_bitmap_count;
 		dsr->rle_repeatcounts_count = rleExtension->repeatcounts_count;
 		dsr->rle_repeatcounts_size = rleExtension->repeatcounts_size;
+
+		if (dsr->rle_norepeats_null_bitmap_count < 0 ||
+			dsr->rle_compress_bitmap_count < 0 ||
+			dsr->rle_repeatcounts_count < 0 ||
+			dsr->rle_repeatcounts_size < 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("bad datum stream Dense block RLE counts or repeat-counts size"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
 	}
 	else
 	{
@@ -762,9 +801,24 @@ DatumStreamBlockRead_GetReadyDense(
 		deltaExtension = (DatumStreamBlock_Delta_Extension *) p;
 		p += sizeof(DatumStreamBlock_Delta_Extension);
 
+		if (p > buffer_endp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Dense block truncated at the delta header extension"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+
 		dsr->delta_bitmap_count = deltaExtension->delta_bitmap_count;
 		dsr->deltas_count = deltaExtension->deltas_count;
 		dsr->deltas_size = deltaExtension->deltas_size;
+
+		if (dsr->delta_bitmap_count < 0 || dsr->deltas_count < 0 ||
+			dsr->deltas_size < 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("bad datum stream Dense block delta counts or deltas size"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
 	}
 	else
 	{
@@ -789,6 +843,13 @@ DatumStreamBlockRead_GetReadyDense(
 									dsr->rle_norepeats_null_bitmap_count));
 
 		p += DatumStreamBitMapRead_Size(&dsr->null_bitmap);
+
+		if (p > buffer_endp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Dense block NULL bit-map extends past the block"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
 	}
 
 	unalignedHeaderSize = (int32) (p - dsr->buffer_beginp);
@@ -860,12 +921,27 @@ DatumStreamBlockRead_GetReadyDense(
 
 		p += DatumStreamBitMapRead_Size(&dsr->rle_compress_bitmap);
 
+		if (p > buffer_endp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Dense block COMPRESS bit-map extends past the block"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+
 		/*
 		 * Start our decompression of repeat counts at beginning.
 		 */
 		dsr->rle_repeatcountsp = p;
 
 		p += dsr->rle_repeatcounts_size;
+		dsr->rle_repeatcounts_endp = p;
+
+		if (p > buffer_endp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Dense block repeat-counts section extends past the block"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
 
 		dsr->rle_repeatcounts_index = -1;
 		dsr->rle_repeated_item_count = 0;
@@ -953,11 +1029,26 @@ DatumStreamBlockRead_GetReadyDense(
 
 		p += DatumStreamBitMapRead_Size(&dsr->delta_bitmap);
 
+		if (p > buffer_endp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Dense block delta bit-map extends past the block"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+
 		/*
 		 * Start our decompression of deltas at beginning.
 		 */
 		dsr->delta_deltasp = p;
 		p += dsr->deltas_size;
+		dsr->delta_deltas_endp = p;
+
+		if (p > buffer_endp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Dense block deltas section extends past the block"),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
 		unalignedHeaderSize = p - dsr->buffer_beginp;
 		alignedHeaderSize = MAXALIGN(unalignedHeaderSize);
 
@@ -995,6 +1086,18 @@ DatumStreamBlockRead_GetReadyDense(
 					 errcontext_datumstreamblockread(dsr)));
 		}
 	}
+
+	/*
+	 * physical_data_size is block-controlled: the datum area must fit the
+	 * block.  (datum_beginp is derived from validated section sizes above.)
+	 */
+	if (dsr->datum_afterp > buffer_endp)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("datum stream Dense block data area extends past the block"),
+				 errdetail_datumstreamblockread(dsr),
+				 errcontext_datumstreamblockread(dsr)));
+
 	dsr->datump = dsr->datum_beginp;
 }
 
@@ -4674,19 +4777,6 @@ DatumStreamBlock_IntegrityCheckVarlena(
 			{
 				ereport(ERROR,
 						(errmsg("Bad datum stream %s variable-length item at physical offset %d.  Remaining length %d too short for regular varlena 4 byte header (physical item index #%d)",
-								DatumStreamVersion_String(datumStreamVersion),
-								currentOffset,
-								remainingSize,
-								count),
-						 errdetailCallback(errdetailArg),
-						 errcontextCallback(errcontextArg)));
-			}
-
-			/* an external varlena header is bigger still */
-			if (remainingSize < VARHDRSZ_EXTERNAL && VARATT_IS_1B_E(p))
-			{
-				ereport(ERROR,
-						(errmsg("Bad datum stream %s variable-length item at physical offset %d.  Remaining length %d too short for external varlena header (physical item index #%d)",
 								DatumStreamVersion_String(datumStreamVersion),
 								currentOffset,
 								remainingSize,
