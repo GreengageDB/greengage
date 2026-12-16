@@ -39,9 +39,24 @@ ltree_gist *
 ltree_gist_alloc(bool isalltrue, BITVECP sign, int siglen,
 				 ltree *left, ltree *right)
 {
-	int32		size = LTG_HDRSIZE + (isalltrue ? 0 : siglen) +
-	(left ? VARSIZE(left) + (right ? VARSIZE(right) : 0) : 0);
-	ltree_gist *result = palloc(size);
+	int32		size;
+	ltree_gist *result;
+
+	/*
+	 * An internal GiST key carries left/right boundary ltree values.
+	 * If a configured signature would make the whole key larger than GiST's
+	 * maximum key size, omit the signature and mark the key alltrue.  This
+	 * is the same representation already used for a saturated signature, so
+	 * all readers handle it; the opclass option range stays unchanged.
+	 */
+	if (left != NULL && !isalltrue && siglen > 0 &&
+		LTG_HDRSIZE + siglen + VARSIZE(left) +
+		(right != NULL ? VARSIZE(right) : 0) > GISTMaxIndexKeySize)
+		isalltrue = true;
+
+	size = LTG_HDRSIZE + (isalltrue ? 0 : siglen) +
+		(left != NULL ? VARSIZE(left) + (right != NULL ? VARSIZE(right) : 0) : 0);
+	result = palloc(size);
 
 	SET_VARSIZE(result, size);
 
