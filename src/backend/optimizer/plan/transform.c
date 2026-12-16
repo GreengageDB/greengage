@@ -469,7 +469,9 @@ make_sirvf_subquery(FuncExpr *fe)
 			fs->resulttypmod = attr->atttypmod;
 			fs->resultcollid = attr->attcollation;
 
-			tle = (TargetEntry *) makeTargetEntry((Expr *) fs, attno, NameStr(attr->attname), false);
+			tle = (TargetEntry *) makeTargetEntry((Expr *) fs, attno,
+												  pstrdup(NameStr(attr->attname)),
+												  false);
 			sq->targetList = lappend(sq->targetList, tle);
 		}
 	}
