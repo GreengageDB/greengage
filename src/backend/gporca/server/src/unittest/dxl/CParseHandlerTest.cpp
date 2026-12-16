@@ -178,6 +178,9 @@ CParseHandlerTest::EresUnittest()
 
 		// tests that should throw an exception
 		GPOS_UNITTEST_FUNC(CParseHandlerTest::EresUnittest_RunAllNegativeTests),
+
+		// literal generic wrapper elements must raise ExmiDXLUnexpectedTag
+		GPOS_UNITTEST_FUNC(CParseHandlerTest::EresUnittest_GenericWrapperElement),
 	};
 
 	return CUnittest::EresExecute(rgut, GPOS_ARRAY_SIZE(rgut));
@@ -378,6 +381,57 @@ CParseHandlerTest::EresUnittest_RunAllNegativeTests()
 		{
 			// these tests are supposed to throw exceptions, so if
 			// the test throws an exception, then it is good
+			GPOS_RESET_EX;
+		}
+		GPOS_CATCH_END;
+	}
+
+	return GPOS_OK;
+}
+
+//---------------------------------------------------------------------------
+//	@function:
+//		CParseHandlerTest::EresUnittest_GenericWrapperElement
+//
+//	@doc:
+//		Literal generic wrapper elements ("LogicalOp", "OpPhysical",
+//		"Scalar") are dispatcher placeholders, not concrete operators:
+//		dispatching one would create another dispatcher for the same
+//		element and recurse indefinitely.  Each of these files must be
+//		rejected with ExmiDXLUnexpectedTag.
+//
+//		XSD validation is off on purpose: the wrapper elements are
+//		absent from dxl.xsd, so validation would reject the documents
+//		with ExmiDXLValidationError before the dispatcher guard runs.
+//
+//---------------------------------------------------------------------------
+GPOS_RESULT
+CParseHandlerTest::EresUnittest_GenericWrapperElement()
+{
+	CAutoMemoryPool amp(CAutoMemoryPool::ElcNone);
+	CMemoryPool *mp = amp.Pmp();
+
+	const CHAR *rgszFileNames[] = {
+		"../data/dxl/parse_tests/f18-GenericLogicalOpWrapper.xml",
+		"../data/dxl/parse_tests/f19-GenericPhysicalOpWrapper.xml",
+		"../data/dxl/parse_tests/f20-GenericScalarWrapper.xml",
+	};
+
+	for (ULONG ul = 0; ul < GPOS_ARRAY_SIZE(rgszFileNames); ul++)
+	{
+		GPOS_TRY
+		{
+			(void) EresParseAndSerializePlan(mp, rgszFileNames[ul],
+											 false /* fValidate */);
+			// no exception: the document was parsed, the guard did not fire
+			return GPOS_FAILED;
+		}
+		GPOS_CATCH_EX(ex)
+		{
+			if (!GPOS_MATCH_EX(ex, gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag))
+			{
+				return GPOS_FAILED;
+			}
 			GPOS_RESET_EX;
 		}
 		GPOS_CATCH_END;
