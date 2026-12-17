@@ -283,7 +283,8 @@ DatumStreamBlockRead_GetReadyOrig(
 		/*
 		 * The field nullsz byte length is MAXALIGN.
 		 * nullsz is block-controlled: validate the NULL bit-map fits
-		 * the block.
+		 * the block, and that it is large enough for the row count it
+		 * will be walked with.
 		 */
 		if (blockOrig->nullsz < 0 ||
 			blockOrig->nullsz > bufferSize - minHeaderSize)
@@ -291,6 +292,14 @@ DatumStreamBlockRead_GetReadyOrig(
 					(errcode(ERRCODE_DATA_CORRUPTED),
 					 errmsg("bad datum stream Original block NULL bit-map size.  Found %d and the block is %d bytes",
 							blockOrig->nullsz, bufferSize),
+					 errdetail_datumstreamblockread(dsr),
+					 errcontext_datumstreamblockread(dsr)));
+
+		if (blockOrig->nullsz < DatumStreamBitMap_Size(blockOrig->ndatum))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream Original block NULL bit-map size %d is too small for %d rows",
+							blockOrig->nullsz, blockOrig->ndatum),
 					 errdetail_datumstreamblockread(dsr),
 					 errcontext_datumstreamblockread(dsr)));
 
