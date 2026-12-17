@@ -1,0 +1,3 @@
+struct TupleHashEntryData
+struct TupleHashTableData
+struct TupleTableSlotOps

@@ -4393,6 +4393,12 @@ CTranslatorDXLToPlStmt::TranslateDXLDynIdxOnlyScan(
 
 	dyn_idx_only_scan->partOids = TranslatePartOids(
 		dyn_index_only_scan_dxlop->GetParts(), table_desc->LockMode());
+	if (nullptr != dyn_index_only_scan_dxlop->GetSelectedParts())
+		dyn_idx_only_scan->selected_parts =
+			TranslateCBitSet(dyn_index_only_scan_dxlop->GetSelectedParts());
+	else
+		dyn_idx_only_scan->selected_parts = gpdb::BmsAddRange(
+			nullptr, 0, dyn_index_only_scan_dxlop->GetParts()->Size() - 1);
 
 	OID oid_type =
 		CMDIdGPDB::CastMdid(m_md_accessor->PtMDType<IMDTypeInt4>()->MDId())
@@ -4478,6 +4484,12 @@ CTranslatorDXLToPlStmt::TranslateDXLDynIdxScan(
 
 	dyn_idx_only_scan->partOids = TranslatePartOids(
 		dyn_index_scan_dxlop->GetParts(), table_desc->LockMode());
+	if (nullptr != dyn_index_scan_dxlop->GetSelectedParts())
+		dyn_idx_only_scan->selected_parts =
+			TranslateCBitSet(dyn_index_scan_dxlop->GetSelectedParts());
+	else
+		dyn_idx_only_scan->selected_parts = gpdb::BmsAddRange(
+			nullptr, 0, dyn_index_scan_dxlop->GetParts()->Size() - 1);
 
 	OID oid_type =
 		CMDIdGPDB::CastMdid(m_md_accessor->PtMDType<IMDTypeInt4>()->MDId())
@@ -5654,17 +5666,22 @@ List *
 CTranslatorDXLToPlStmt::CreateTargetListWithNullsForDroppedCols(
 	List *target_list, const IMDRelation *md_rel)
 {
-	// There are cases where target list can be null
-	// Eg. insert rows with no columns into a table with no columns
+	// The target list can be empty when the table has no columns to take
+	// values from, e.g. insert rows with no columns into a table with no
+	// columns
 	//
 	// create table foo();
 	// insert into foo default values;
-	if (nullptr == target_list)
-	{
-		return nullptr;
-	}
-
-	GPOS_ASSERT(gpdb::ListLength(target_list) <= md_rel->ColumnCount());
+	//
+	// It is also empty when all columns of the table have been dropped, in
+	// which case we still have to produce a NULL for each dropped column
+	// below
+	//
+	// create table bar(a int);
+	// alter table bar drop column a;
+	// insert into bar default values;
+	GPOS_ASSERT(nullptr == target_list ||
+				gpdb::ListLength(target_list) <= md_rel->ColumnCount());
 
 	List *result_list = NIL;
 	ULONG last_tgt_elem = 0;
@@ -5693,6 +5710,9 @@ CTranslatorDXLToPlStmt::CreateTargetListWithNullsForDroppedCols(
 		}
 		else
 		{
+			// a live column always has an entry in the target list
+			GPOS_ASSERT(nullptr != target_list);
+
 			TargetEntry *target_entry =
 				(TargetEntry *) gpdb::ListNth(target_list, last_tgt_elem);
 			expr = (Expr *) gpdb::CopyObject(target_entry->expr);
@@ -6689,6 +6709,12 @@ CTranslatorDXLToPlStmt::TranslateDXLBitmapTblScan(
 		}
 
 		dscan->partOids = oids_list;
+		if (nullptr != phy_dyn_bitmap_tblscan_dxlop->GetSelectedParts())
+			dscan->selected_parts = TranslateCBitSet(
+				phy_dyn_bitmap_tblscan_dxlop->GetSelectedParts());
+		else
+			dscan->selected_parts =
+				gpdb::BmsAddRange(nullptr, 0, parts->Size() - 1);
 
 		OID oid_type =
 			CMDIdGPDB::CastMdid(m_md_accessor->PtMDType<IMDTypeInt4>()->MDId())
