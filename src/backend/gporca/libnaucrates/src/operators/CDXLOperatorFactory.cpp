@@ -3282,6 +3282,16 @@ CDXLOperatorFactory::ExtractConvertStrToDirectionedJoinNode(
 		}
 	}
 
+	/* a valid directed hint leaves exactly one node on the stack */
+	if (1 != s.size())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+					   ->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+					   ->GetBuffer());
+	}
+
 	return s.top();
 }
 
@@ -3310,6 +3320,18 @@ CDXLOperatorFactory::ExtractConvertStrToNonDirectionedJoinNode(
 		if (' ' == xml_val[i])
 		{
 			continue;
+		}
+
+		// the name-consume loop below never consumes parentheses, so one
+		// here (a hint with ')' but no '(' misses the directed parser)
+		// would spin it forever
+		if ('(' == xml_val[i] || ')' == xml_val[i])
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+						   ->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+						   ->GetBuffer());
 		}
 
 		// consume name and push it onto the stack.
