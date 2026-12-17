@@ -134,8 +134,20 @@ CParseHandlerMDGPDBCheckConstraint::EndElement(
 	CParseHandlerScalarOp *op_parse_handler =
 		dynamic_cast<CParseHandlerScalarOp *>((*this)[0]);
 
+	// the child must be a scalar expression handler
+	if (nullptr == op_parse_handler)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenScalar));
+	}
+
 	CDXLNode *dxlnode_scalar_expr = op_parse_handler->CreateDXLNode();
-	GPOS_ASSERT(nullptr != dxlnode_scalar_expr);
+
+	if (nullptr == dxlnode_scalar_expr)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenScalar));
+	}
 	dxlnode_scalar_expr->AddRef();
 
 	m_imd_obj = GPOS_NEW(m_mp) CMDCheckConstraintGPDB(
