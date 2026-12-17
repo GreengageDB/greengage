@@ -64,12 +64,14 @@ CParseHandlerPhysicalOp::StartElement(const XMLCh *const element_uri,
 	// the generic wrapper element is not a concrete operator: dispatching
 	// it would create another dispatcher for the same element and recurse
 	// indefinitely
-	if (0 == XMLString::compareString(
-			CDXLTokens::XmlstrToken(EdxltokenPhysical), element_local_name))
+	if (0 ==
+		XMLString::compareString(CDXLTokens::XmlstrToken(EdxltokenPhysical),
+								 element_local_name))
 	{
 		CWStringDynamic *str = CDXLUtils::CreateDynamicStringFromXMLChArray(
 			m_parse_handler_mgr->GetDXLMemoryManager(), element_local_name);
-		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag, str->GetBuffer());
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   str->GetBuffer());
 	}
 
 	// instantiate the parse handler

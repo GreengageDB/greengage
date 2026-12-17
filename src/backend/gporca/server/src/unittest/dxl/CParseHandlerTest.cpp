@@ -180,7 +180,8 @@ CParseHandlerTest::EresUnittest()
 		GPOS_UNITTEST_FUNC(CParseHandlerTest::EresUnittest_RunAllNegativeTests),
 
 		// literal generic wrapper elements must raise ExmiDXLUnexpectedTag
-		GPOS_UNITTEST_FUNC(CParseHandlerTest::EresUnittest_GenericWrapperElement),
+		GPOS_UNITTEST_FUNC(
+			CParseHandlerTest::EresUnittest_GenericWrapperElement),
 	};
 
 	return CUnittest::EresExecute(rgut, GPOS_ARRAY_SIZE(rgut));
