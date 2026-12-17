@@ -79,10 +79,14 @@ CParseHandlerLogicalConstTable::StartElement(
 					  CDXLTokens::XmlstrToken(EdxltokenConstTuple),
 					  element_local_name))
 	{
-		GPOS_ASSERT(
-			nullptr !=
-			m_const_tuples_datum_array);  // we must have already seen a logical const table
-		GPOS_ASSERT(nullptr == m_dxl_datum_array);
+		// we must have already seen a logical const table, and const
+		// tuples must not nest
+		if (nullptr == m_const_tuples_datum_array ||
+			nullptr != m_dxl_datum_array)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenConstTuple));
+		}
 
 		// initialize the array of datums (const tuple)
 		m_dxl_datum_array = GPOS_NEW(m_mp) CDXLDatumArray(m_mp);
@@ -157,7 +161,13 @@ CParseHandlerLogicalConstTable::EndElement(
 					  CDXLTokens::XmlstrToken(EdxltokenConstTuple),
 					  element_local_name))
 	{
-		GPOS_ASSERT(nullptr != m_dxl_datum_array);
+		// a const tuple end tag is only valid with an open tuple;
+		// without one there is no datum array to append
+		if (nullptr == m_dxl_datum_array)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenConstTuple));
+		}
 		m_const_tuples_datum_array->Append(m_dxl_datum_array);
 
 		m_dxl_datum_array =
