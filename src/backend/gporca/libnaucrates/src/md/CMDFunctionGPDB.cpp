@@ -62,7 +62,7 @@ CMDFunctionGPDB::CMDFunctionGPDB(CMemoryPool *mp, IMDId *mdid, CMDName *mdname,
 CMDFunctionGPDB::~CMDFunctionGPDB()
 {
 	m_mdid->Release();
-	m_mdid_type_result->Release();
+	CRefCount::SafeRelease(m_mdid_type_result);
 	CRefCount::SafeRelease(m_mdid_types_array);
 	GPOS_DELETE(m_mdname);
 	if (nullptr != m_dxl_str)

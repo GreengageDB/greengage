@@ -2341,7 +2341,9 @@ CDXLOperatorFactory::MakeMdIdFromStr(CDXLMemoryManager *dxl_memory_manager,
 			break;
 
 		default:
-			GPOS_ASSERT(!"Unrecognized mdid type");
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::GetDXLTokenStr(target_attr)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	remaining_tokens->Release();
@@ -3242,8 +3244,29 @@ CDXLOperatorFactory::ExtractConvertStrToDirectionedJoinNode(
 				// hint has finished
 				//
 				// Example: "(T1 (T2 T3))"
+				// an unbalanced hint string leaves fewer than two entries
+				// on the stack; top() on an empty stack is undefined, so
+				// reject the malformed hint before popping.
+				if (s.empty())
+				{
+					GPOS_RAISE(gpdxl::ExmaDXL,
+							   gpdxl::ExmiDXLInvalidAttributeValue,
+							   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+								   ->GetBuffer(),
+							   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+								   ->GetBuffer());
+				}
 				CJoinHint::JoinNode *right = s.top();
 				s.pop();
+				if (s.empty())
+				{
+					GPOS_RAISE(gpdxl::ExmaDXL,
+							   gpdxl::ExmiDXLInvalidAttributeValue,
+							   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+								   ->GetBuffer(),
+							   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+								   ->GetBuffer());
+				}
 				CJoinHint::JoinNode *left = s.top();
 				s.pop();
 
@@ -3346,6 +3369,16 @@ CDXLOperatorFactory::ExtractConvertStrToNonDirectionedJoinNode(
 		}
 
 		i = j - 1;
+	}
+
+	/* an empty hint string leaves nothing on the stack */
+	if (s.empty())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenLeading)
+					   ->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(EdxltokenJoinHint)
+					   ->GetBuffer());
 	}
 
 	return s.top();

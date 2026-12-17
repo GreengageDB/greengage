@@ -77,11 +77,21 @@ CParseHandlerOp::AddChildFromParseHandler(
 	const CParseHandlerOp *parse_handler_op)
 {
 	GPOS_ASSERT(nullptr != m_dxl_node);
-	GPOS_ASSERT(nullptr != parse_handler_op);
+
+	/* a child of the wrong type downcasts to null */
+	if (nullptr == parse_handler_op)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLIncorrectNumberOfChildren);
+	}
 
 	// extract constructed element
 	CDXLNode *child_dxlnode = parse_handler_op->CreateDXLNode();
-	GPOS_ASSERT(nullptr != child_dxlnode);
+
+	/* the child handler built no node: a mandatory child element was missing */
+	if (nullptr == child_dxlnode)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLIncorrectNumberOfChildren);
+	}
 
 	child_dxlnode->AddRef();
 	m_dxl_node->AddChild(child_dxlnode);

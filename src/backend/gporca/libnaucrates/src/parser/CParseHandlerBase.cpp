@@ -96,8 +96,11 @@ CParseHandlerBase::ReplaceParseHandler(
 		}
 	}
 
-	// assert old parse handler was found in array
-	GPOS_ASSERT(idx < m_parse_handler_base_array->Size());
+	/* the handler being replaced must be registered in the array */
+	if (idx >= m_parse_handler_base_array->Size())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLIncorrectNumberOfChildren);
+	}
 
 	m_parse_handler_base_array->Replace(idx, parse_handler_base_new);
 }

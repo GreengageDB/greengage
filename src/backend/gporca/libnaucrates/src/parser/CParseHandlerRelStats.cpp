@@ -117,6 +117,13 @@ CParseHandlerRelStats::StartElement(const XMLCh *const,	 // element_uri,
 			EdxltokenRelAllVisible, EdxltokenRelationStats);
 	}
 
+	if (nullptr == mdid || IMDId::EmdidRelStats != mdid->MdidType())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::XmlstrToken(EdxltokenMdid),
+				   CDXLTokens::XmlstrToken(EdxltokenRelationStats));
+	}
+
 	m_imd_obj =
 		GPOS_NEW(m_mp) CDXLRelStats(m_mp, CMDIdRelStats::CastMdid(mdid), mdname,
 									rows, is_empty, relpages, relallvisible);

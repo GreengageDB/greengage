@@ -62,6 +62,12 @@ CParseHandlerMDIndexInfoList::StartElement(
 					  CDXLTokens::XmlstrToken(EdxltokenIndexInfo),
 					  element_local_name))
 	{
+		if (nullptr == m_mdindex_info_array)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenIndexInfo));
+		}
+
 		// parse mdid
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
