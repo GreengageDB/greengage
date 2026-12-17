@@ -166,6 +166,51 @@ GPDB supports Python3 with plpython3u UDF
 
 See [how to enable plpython3u](src/pl/plpython/README.md) for details.
 
+### Building GPDB with AddressSanitizer (ASan)
+
+To hunt memory bugs (out-of-bounds reads/writes, use-after-free, double
+free), build with `--enable-asan`. It instruments C and C++ (including
+GPORCA) alike, puts the sanitizer runtime on every link line, keeps
+compiler warnings from failing the build, and defaults optimization to
+`-O1`; your own `CFLAGS`/`CXXFLAGS` still override.
+
+```
+./configure --enable-asan --enable-debug --enable-cassert --prefix=/usr/local/gpdb-asan
+make -j8 && make -j8 install
+```
+
+With `gpAux`, pass `CONFIGURE_FLAGS=--enable-asan`; add `GPDBGOPT=on` to the
+`devel` target to get `-O1` instead of `-O0`.
+
+The build takes care of the runtime setup, so a demo cluster can be created
+as usual:
+
+* Every Greengage executable has
+  `detect_leaks=0:abort_on_error=1:detect_odr_violation=1` built in.
+  Leak checking must stay off: short-lived commands such as
+  `postgres --gp-version` would exit with code 23 and fail `gpinitsystem`.
+  The ODR check is relaxed to globals of different sizes, because the
+  regression test library carries its own copy of libpq globals.
+  These defaults also reach processes that `gpinitsystem` starts over ssh
+  without your environment. `ASAN_OPTIONS` overrides them flag by flag.
+* The install ships `$GPHOME/etc/environment.d/50-asan.conf`, which
+  `greengage_path.sh` sources on every host. It keeps leak checking off for
+  the management tools, which load the instrumented libpq into
+  uninstrumented Pythons through psycopg2 (the runtime is told to tolerate
+  its library position instead of being preloaded, which deadlocks `ps`),
+  bounds the quarantine and stack-trace depth to keep memory use down, and
+  sends every report to a complete per-process file under
+  `/var/tmp/asanlogs/`. That directory is fixed and world-writable on
+  purpose: a failed log_path is fatal, and the scripts driving an install
+  may run as root while the servers they start run as gpadmin.
+
+Reports go to `/var/tmp/asanlogs/asan.<pid>`. Processes that never source
+`greengage_path.sh` — for example ones `gpinitsystem` starts over ssh —
+fall back to standard error, landing in the server logs (`log/` and
+`pg_log/` in the data directories) and in test output. Either way, search
+for `ERROR: AddressSanitizer`: a test run that passes may still have found
+bugs. Instrumented servers start slower, so `export PGCTLTIMEOUT=300`
+helps `pg_ctl`.
 
 ### Building GPDB client tools on Windows
 

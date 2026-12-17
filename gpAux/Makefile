@@ -725,6 +725,15 @@ greengage_path:
 	                 $(BUILDDIR)/src/Makefile.global` && \
 	    { test -z "$$alias_name" || \
 	          ln -sf greengage_path.sh $(INSTLOC)/$$alias_name; }
+	@# Ship the ASan environment file with the package so the sanitizer
+	@# defaults and the report log_path apply to every process that loads
+	@# greengage_path.sh; nothing else in this fileset runs make install
+	@# in gpMgmt, where that file is normally written.
+	@if grep -qE '^enable_asan[[:space:]]*=[[:space:]]*yes[[:space:]]*$$' \
+	    $(BUILDDIR)/src/Makefile.global; then \
+	    cd $(BUILDDIR)/gpMgmt/ && $(MAKE) --no-print-directory \
+	        install-asan-environment prefix=$(INSTLOC); \
+	fi
 
 copylicense:
 	for proddir in $(INSTLOC) $(CLIENTSINSTLOC); do \
