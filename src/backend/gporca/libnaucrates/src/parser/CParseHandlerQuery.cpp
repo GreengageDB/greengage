@@ -197,9 +197,15 @@ CParseHandlerQuery::EndElement(const XMLCh *const,	// element_uri,
 
 	CParseHandlerQueryOutput *parse_handler_query_output =
 		dynamic_cast<CParseHandlerQueryOutput *>((*this)[0]);
-	GPOS_ASSERT(nullptr != parse_handler_query_output &&
-				nullptr !=
-					parse_handler_query_output->GetOutputColumnsDXLArray());
+
+	if (nullptr == parse_handler_query_output)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenQueryOutput));
+	}
+
+	GPOS_ASSERT(nullptr !=
+				parse_handler_query_output->GetOutputColumnsDXLArray());
 
 	// store constructed node
 	m_output_colums_dxl_array =
@@ -208,16 +214,33 @@ CParseHandlerQuery::EndElement(const XMLCh *const,	// element_uri,
 
 	CParseHandlerCTEList *parse_handler_cte =
 		dynamic_cast<CParseHandlerCTEList *>((*this)[1]);
-	GPOS_ASSERT(nullptr != parse_handler_cte &&
-				nullptr != parse_handler_cte->GetDxlCteArray());
+
+	if (nullptr == parse_handler_cte)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenCTEList));
+	}
+
+	GPOS_ASSERT(nullptr != parse_handler_cte->GetDxlCteArray());
 
 	m_cte_producers = parse_handler_cte->GetDxlCteArray();
 	m_cte_producers->AddRef();
 
 	CParseHandlerLogicalOp *parse_handler_logical_op =
 		dynamic_cast<CParseHandlerLogicalOp *>((*this)[2]);
-	GPOS_ASSERT(nullptr != parse_handler_logical_op &&
-				nullptr != parse_handler_logical_op->CreateDXLNode());
+
+	if (nullptr == parse_handler_logical_op)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenLogical));
+	}
+
+	// a dispatcher placeholder that was never specialized has no node
+	if (nullptr == parse_handler_logical_op->CreateDXLNode())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenLogical));
+	}
 
 	// store constructed node
 	m_dxl_node = parse_handler_logical_op->CreateDXLNode();
