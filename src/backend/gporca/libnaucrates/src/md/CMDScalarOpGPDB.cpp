@@ -66,9 +66,9 @@ CMDScalarOpGPDB::CMDScalarOpGPDB(
 //---------------------------------------------------------------------------
 CMDScalarOpGPDB::~CMDScalarOpGPDB()
 {
-	m_mdid->Release();
-	m_mdid_type_result->Release();
-	m_func_mdid->Release();
+	CRefCount::SafeRelease(m_mdid);
+	CRefCount::SafeRelease(m_mdid_type_result);
+	CRefCount::SafeRelease(m_func_mdid);
 
 	CRefCount::SafeRelease(m_mdid_type_left);
 	CRefCount::SafeRelease(m_mdid_type_right);
