@@ -456,8 +456,17 @@ GetNewOrPreassignedOid(Relation relation, Oid indexId, AttrNumber oidcolumn,
 					 searchkey->namespaceOid, searchkey->keyOid1, searchkey->keyOid2);
 		}
 
-		if (OidIsValid(oid) && IsTempTableScopeFor(relation))
-			tempcat_note_reserved_oid(oid);
+		/*
+		 * The coordinator checked the OID against its own registry only: a
+		 * utility-mode session on this segment may hold it.
+		 */
+		if (OidIsValid(oid) && IsTempTableScopeFor(relation) &&
+			!tempcat_note_reserved_oid(oid))
+			ereport(ERROR,
+					(errcode(ERRCODE_UNIQUE_VIOLATION),
+					 errmsg("pre-assigned OID %u for %s tuple \"%s\" is reserved for a temporary object of another session",
+							oid, RelationGetRelationName(relation),
+							searchkey->objname ? searchkey->objname : "")));
 	}
 	else if (Gp_role == GP_ROLE_DISPATCH)
 	{

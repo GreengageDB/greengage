@@ -16,6 +16,11 @@
 -- their DETAIL lines contain OIDs that are not stable across runs.
 --
 
+-- start_matchsubs
+-- m/pre-assigned OID [0-9]+ for pg_class tuple "dep_pc"/
+-- s/pre-assigned OID [0-9]+ for pg_class tuple "dep_pc"/pre-assigned OID OID for pg_class tuple "dep_pc"/
+-- end_matchsubs
+
 0:CREATE FUNCTION tempcat_assert_blocked(stmt text, needle text) RETURNS void
 AS $$
 BEGIN
@@ -203,6 +208,29 @@ $$ LANGUAGE plpgsql;
 1:INSERT INTO dep_perm VALUES (1);
 1:SELECT a FROM dep_perm;
 1:DROP TABLE dep_perm;
+
+-- Each segment keeps a registry of its own, which the coordinator's check
+-- above cannot see.  Both counters are pointed just past the OIDs of a
+-- fresh permanent table, so a utility-mode session on segment 1 and the
+-- coordinator's session 2 hand the same first OID to their next temporary
+-- tables: the dispatched CREATE is refused on that segment, and succeeds
+-- once the utility-mode session releases the OID.
+1:CREATE TABLE dep_anchor(i int);
+1U:SET gp_enable_temp_memory_catalog = on;
+1U:CREATE TEMP TABLE dep_uw(i int);
+1U:DROP TABLE dep_uw;
+1U:SELECT gp_set_next_oid_master(('dep_anchor'::regclass::oid::int + 10)::oid);
+1U:CREATE TEMP TABLE dep_uo(a int);
+1:SELECT gp_set_next_oid_master(('dep_anchor'::regclass::oid::int + 10)::oid);
+2:CREATE TEMP TABLE dep_pc(a int);
+1U:DROP TABLE dep_uo;
+1:SELECT gp_set_next_oid_master(('dep_anchor'::regclass::oid::int + 10)::oid);
+2:CREATE TEMP TABLE dep_pc(a int);
+2:INSERT INTO dep_pc VALUES (1);
+2:SELECT count(*) FROM dep_pc;
+2:DROP TABLE dep_pc;
+1:DROP TABLE dep_anchor;
+1Uq:
 0:DROP FUNCTION gp_set_next_oid_master(oid);
 
 -- A rolled-back DROP of a temporary table must not lose the table.

@@ -226,12 +226,13 @@ extern bool tempcat_registry_has_dependents(const ObjectAddress *referenced,
 											int *owner_pid);
 
 /*
- * OID reservation for virtual catalog rows, consulted by the OID
- * allocator's collision loop (GetNewOidWithIndex): catalog indexes cannot
- * see virtual rows, so the wrap-around check would otherwise miss them.
+ * OID reservation for virtual catalog rows.  Catalog indexes cannot see
+ * virtual rows, so the allocator's wrap-around check would otherwise miss
+ * them.  An on-disk row only probes the registry; for a virtual row the
+ * probe and the reservation are one operation.
  */
 extern bool tempcat_registry_oid_taken(Oid oid);
-extern void tempcat_registry_reserve_oid(Oid oid);
+extern bool tempcat_registry_reserve_oid(Oid oid);
 
 /*
  * The oldest relfrozenxid/relminmxid among a session's virtual pg_class
@@ -248,8 +249,8 @@ extern bool tempcat_registry_floor(TransactionId *frozenxid,
 /*
  * Glue for the OID allocator: reserve the OID and mark this session's
  * registry state as pending, so the next commit or abort regenerates it
- * from the committed snapshot.
+ * from the committed snapshot.  Returns false when the OID is taken.
  */
-extern void tempcat_note_reserved_oid(Oid oid);
+extern bool tempcat_note_reserved_oid(Oid oid);
 
 #endif   /* _TEMP_CAT_H */
