@@ -1605,6 +1605,8 @@ ReceiveAndUnpackTarFile(PGconn *conn, PGresult *res, int rownum)
 							pg_str_endswith(filename, "/log") ||
 							pg_str_endswith(filename, "/pg_wal") ||
 							pg_str_endswith(filename, "/pg_xlog") ||
+							pg_str_endswith(filename, "/pg_wal/archive_status") ||
+							pg_str_endswith(filename, "/pg_xlog/archive_status") ||
 							pg_str_endswith(filename, log_directory_path))
 							continue;
 
