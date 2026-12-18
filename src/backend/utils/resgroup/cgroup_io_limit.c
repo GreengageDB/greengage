@@ -472,7 +472,7 @@ get_iostat(Oid groupid, List *io_limit)
 	ctl.hcxt = CurrentMemoryContext;
 	io_stat_hash =
 		hash_create("hash table for bdi -> io stat", list_length(io_limit), &ctl,
-					HASH_ELEM | HASH_CONTEXT);
+					HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
 
 	while (pg_get_line_append(f, line))
 	{
@@ -580,25 +580,6 @@ compare_iostat(const void *x, const void *y)
 	}
 
 	return 0;
-}
-
-/*
- * Order a list of TblSpcIOLimit by tablespace so two lists that hold the same
- * entries in a different order dump to the same string.
- */
-int
-compare_tablespace_oid(const void *x, const void *y)
-{
-	TblSpcIOLimit *a = (TblSpcIOLimit *) lfirst(*(ListCell **) x);
-	TblSpcIOLimit *b = (TblSpcIOLimit *) lfirst(*(ListCell **) y);
-
-	if (a->tablespace_oid == b->tablespace_oid)
-		return 0;
-
-	if (a->tablespace_oid < b->tablespace_oid)
-		return -1;
-
-	return 1;
 }
 
 char *
