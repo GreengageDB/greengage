@@ -221,6 +221,17 @@ ic_proxy_addr_on_getaddrinfo(uv_getaddrinfo_t *req,
 }
 
 /*
+ * fscanf field width for the hostname in the dbid:segid:hostname:port
+ * parse below: must leave room for the trailing NUL in the
+ * HOST_NAME_MAX buffer (HOST_NAME_MAX varies by platform, so the
+ * assertion bounds the width from above rather than pinning it).
+ */
+#define IC_PROXY_HOST_SCAN_WIDTH 63
+
+StaticAssertDecl(IC_PROXY_HOST_SCAN_WIDTH <= HOST_NAME_MAX - 1,
+				 "ic_proxy hostname scan width exceeds the buffer");
+
+/*
  * Reload the addresses from the GUC gp_interconnect_proxy_addresses.
  *
  * The caller is responsible to load the up-to-date setting of that GUC by
@@ -299,7 +310,7 @@ ic_proxy_reload_addresses(uv_loop_t *loop)
 		/*
 		 * format: dbid:segid:hostname:port
 		 */
-		while (fscanf(f, "%d:%d:%[^:]:%d,",
+		while (fscanf(f, "%d:%d:%" CppAsString2(IC_PROXY_HOST_SCAN_WIDTH) "[^:]:%d,",
 					  &dbid, &content, hostname, &port) == 4)
 		{
 			ICProxyAddr *addr = ic_proxy_new(ICProxyAddr);
