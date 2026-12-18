@@ -123,8 +123,14 @@ initFetchDesc(BitmapHeapScanState *scanstate)
 			 */
 			Assert(currentRelation->rd_att != NULL);
 
-			proj = (bool *) palloc0(currentRelation->rd_att->natts * sizeof(bool));
-			projLossy = (bool *) palloc0(currentRelation->rd_att->natts * sizeof(bool));
+			/*
+			 * A zero-column relation is legal (CREATE TABLE ()); palloc0(0)
+			 * has no usable bytes, but the fallbacks below write proj[0]
+			 * and projLossy[0] to keep the scan projecting at least one
+			 * column, so leave room for them.
+			 */
+			proj = (bool *) palloc0(Max(currentRelation->rd_att->natts, 1) * sizeof(bool));
+			projLossy = (bool *) palloc0(Max(currentRelation->rd_att->natts, 1) * sizeof(bool));
 
 			GetNeededColumnsForScan((Node *) node->scan.plan.targetlist, proj, currentRelation->rd_att->natts);
 			GetNeededColumnsForScan((Node *) node->scan.plan.qual, proj, currentRelation->rd_att->natts);
