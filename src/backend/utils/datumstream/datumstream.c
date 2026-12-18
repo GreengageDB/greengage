@@ -1269,6 +1269,25 @@ datumstreamread_block_content(DatumStreamRead * acc)
 									  acc->large_object_buffer,
 									  acc->getBlockInfo.contentLen);
 
+		/* the embedded varlena's length must fit the content it arrived in */
+		if (acc->getBlockInfo.contentLen < VARHDRSZ)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream large varlena content is shorter than its header (%d bytes)",
+							acc->getBlockInfo.contentLen)));
+
+		if (VARATT_IS_EXTERNAL(acc->large_object_buffer))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream large varlena has a toast reference (AOCS does not use toast)")));
+
+		if (VARSIZE_ANY(acc->large_object_buffer) > acc->getBlockInfo.contentLen)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("datum stream large varlena size %zu exceeds block content length %d",
+							(size_t) VARSIZE_ANY(acc->large_object_buffer),
+							acc->getBlockInfo.contentLen)));
+
 		acc->buffer_beginp = acc->large_object_buffer;
 		acc->largeObjectState = DatumStreamLargeObjectState_HaveAoContent;
 
