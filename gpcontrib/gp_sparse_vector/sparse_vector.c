@@ -100,11 +100,9 @@ svec_send(PG_FUNCTION_ARGS)
 /*
  *        svec_recv            - converts external binary format to text
  */
-PG_FUNCTION_INFO_V1(svec_recv);
-Datum
-svec_recv(PG_FUNCTION_ARGS)
+static SvecType *
+svec_recv_from_buf(StringInfo buf)
 {
-	StringInfo buf = (StringInfo) PG_GETARG_POINTER(0);
 	SvecType *svec;
 
 	SparseData sdata=makeEmptySparseData();;
@@ -115,11 +113,41 @@ svec_recv(PG_FUNCTION_ARGS)
 	sdata->index->len         = pq_getmsgint(buf, sizeof(int));
 	sdata->vals->data         = (char *)pq_getmsgbytes(buf,sdata->vals->len);
 	sdata->index->data        = (char *)pq_getmsgbytes(buf,sdata->index->len);
+
+	svec_check_counts(sdata);
+
 	svec = svec_from_sparsedata(sdata,true); //Note that this copies the data
 //	freeSparseDataAndData(sdata);
 	pfree(sdata);
 
-	PG_RETURN_SVECTYPE_P(svec);
+	return svec;
+}
+
+PG_FUNCTION_INFO_V1(svec_recv);
+Datum
+svec_recv(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_SVECTYPE_P(svec_recv_from_buf((StringInfo) PG_GETARG_POINTER(0)));
+}
+
+/*
+ * Test wrapper around the binary receive path: takes the wire image as a
+ * bytea so that regression tests can exercise svec_recv without a
+ * binary-protocol client.  Not part of the extension's installed SQL.
+ */
+PG_FUNCTION_INFO_V1(svec_recv_test);
+Datum
+svec_recv_test(PG_FUNCTION_ARGS)
+{
+	bytea	   *bytes = PG_GETARG_BYTEA_P(0);
+	StringInfoData buf;
+
+	buf.data = VARDATA(bytes);
+	buf.len = VARSIZE_ANY_EXHDR(bytes);
+	buf.cursor = 0;
+	buf.maxlen = buf.len;
+
+	PG_RETURN_SVECTYPE_P(svec_recv_from_buf(&buf));
 }
 
 /*
@@ -251,17 +279,33 @@ svec_in(PG_FUNCTION_ARGS)
 	}
 
 	index = makeStringInfo();
-	total_value_count = 0;
-	for (int i=0;i<num_values;i++)
 	{
-		total_value_count+=u_index[i];
-		append_to_rle_index(index,u_index[i]);
+		int64		total = 0;
+
+		for (int i=0;i<num_values;i++)
+		{
+			if (u_index[i] <= 0)
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						 errmsg("svec run lengths must be positive")));
+
+			total += u_index[i];
+			if (total > PG_INT32_MAX)
+				ereport(ERROR,
+						(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+						 errmsg("svec total value count is too large")));
+
+			append_to_rle_index(index,u_index[i]);
+		}
+		total_value_count = (int32_t) total;
 	}
 
 	sdata = makeInplaceSparseData((char *)vals,index->data,
 			num_values*sizeof(double),index->len,FLOAT8OID,
 			num_values,total_value_count);
 	sdata->type_of_data = FLOAT8OID;
+
+	svec_check_counts(sdata);
 
 	result = svec_from_sparsedata(sdata,true);
 	if (total_value_count==1) result->dimension = -1; //Scalar
