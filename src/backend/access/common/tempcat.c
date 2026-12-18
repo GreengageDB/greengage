@@ -250,16 +250,19 @@ TempcatDescCacheLookup(Oid relid, bool *hasoid)
 }
 
 /*
- * Called by the OID allocator (GetNewOidWithIndex) when it hands out an
- * OID for a virtual catalog row: reserve it cluster-wide immediately, and
- * mark the registry state as pending so the next commit/abort regenerates
- * it from the committed snapshot.
+ * Called by the OID allocator (GetNewOidWithIndex) for the candidate OID
+ * of a virtual catalog row: reserve it cluster-wide immediately, and mark
+ * the registry state as pending so the next commit/abort regenerates it
+ * from the committed snapshot.  Returns false when the OID is taken.
  */
-void
+bool
 tempcat_note_reserved_oid(Oid oid)
 {
+	if (!tempcat_registry_reserve_oid(oid))
+		return false;
+
 	TempcatPublishPending = true;
-	tempcat_registry_reserve_oid(oid);
+	return true;
 }
 
 /*

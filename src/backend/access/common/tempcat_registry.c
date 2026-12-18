@@ -30,7 +30,9 @@
  * Reservations are made at allocation time (the uncommitted window must be
  * covered too) and regenerated from the committed snapshot at commit or
  * abort.  A watermark - the smallest reserved OID - lets allocations below
- * it skip the probe entirely.
+ * it skip the probe entirely.  For a virtual row the probe and the
+ * reservation are one operation, so two backends that reach the same
+ * candidate after a wraparound cannot both pass the check.
  *
  * The registry also carries, per backend, the oldest relfrozenxid and
  * relminmxid of that backend's virtual pg_class rows, so that
@@ -235,6 +237,11 @@ tempcat_registry_publish(int nedges, const TempcatDepEdge *edges,
 			overflow = true;
 		else if (!tempcat_owner_is_me(oidentry->pgprocno, oidentry->pid))
 		{
+			/*
+			 * Dead owners were swept above, and the reservation refuses the
+			 * OIDs of other live sessions: the owner is another backend of
+			 * this session, and the latest publisher takes over.
+			 */
 			oidentry->pgprocno = MyProc->pgprocno;
 			oidentry->pid = MyProc->pid;
 		}
@@ -440,18 +447,23 @@ tempcat_registry_oid_taken(Oid oid)
  * Reserve an OID for a virtual catalog row, at the moment the allocator
  * hands it out: the row is not in the committed snapshot yet, and the
  * transaction might still abort.  Runs in normal statement context.
+ *
+ * Returns false when a live session's temporary
+ * object holds the OID.  The entry of a dead backend is taken over, as
+ * its rows are gone with it.
  */
-void
+bool
 tempcat_registry_reserve_oid(Oid oid)
 {
 	TempcatOidReservation *entry;
+	bool		found;
 
 	Assert(TempcatOidHash != NULL);
 
 	LWLockAcquire(TempcatDependencyLock, LW_EXCLUSIVE);
 
 	entry = (TempcatOidReservation *) hash_search(TempcatOidHash, &oid,
-												  HASH_ENTER_NULL, NULL);
+												  HASH_ENTER_NULL, &found);
 	if (entry == NULL)
 	{
 		LWLockRelease(TempcatDependencyLock);
@@ -462,6 +474,12 @@ tempcat_registry_reserve_oid(Oid oid)
 				 errhint("Drop unused temporary objects in other sessions, or raise gp_tempcat_registry_capacity (a restart is required).")));
 	}
 
+	if (found && tempcat_owner_is_alive(entry->pgprocno, entry->pid))
+	{
+		LWLockRelease(TempcatDependencyLock);
+		return false;
+	}
+
 	entry->pgprocno = MyProc->pgprocno;
 	entry->pid = MyProc->pid;
 
@@ -470,6 +488,8 @@ tempcat_registry_reserve_oid(Oid oid)
 		pg_atomic_write_u32(TempcatOidWatermark, oid);
 
 	LWLockRelease(TempcatDependencyLock);
+
+	return true;
 }
 
 /*
