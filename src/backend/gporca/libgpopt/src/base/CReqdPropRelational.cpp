@@ -143,8 +143,12 @@ CReqdPropRelational::PrprelDifference(CMemoryPool *mp,
 	CColRefSet *pcrs = GPOS_NEW(mp) CColRefSet(mp);
 	pcrs->Union(m_pcrsStat);
 	pcrs->Difference(prprel->PcrsStat());
+	if (NULL != m_pexprPartPred)
+	{
+		m_pexprPartPred->AddRef();
+	}
 
-	return GPOS_NEW(mp) CReqdPropRelational(pcrs);
+	return GPOS_NEW(mp) CReqdPropRelational(pcrs, m_pexprPartPred);
 }
 
 

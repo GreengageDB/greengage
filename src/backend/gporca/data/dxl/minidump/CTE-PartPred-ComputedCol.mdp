@@ -1,0 +1,1032 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<dxl:DXLMessage xmlns:dxl="http://greengagedb.org/dxl/2010/12/">
+	<dxl:Comment><![CDATA[
+  Objective: The CTE producer reads a partitioned table with a filter on the partition key
+  (b = 1, 1000 of 101000 rows). Its statistics are first derived for the columns
+  it needs itself (a, b). When the query later needs statistics on another column
+  (c), ORCA derives only the missing columns for the producer. That derivation
+  must keep the partition predicate; if it is dropped, the DynamicGet is estimated
+  over the whole table and the producer's row estimate becomes 101000.
+
+  The computed column c || '' requests statistics on c.
+
+  create table cte_pp_list (a int, b int, c text) distributed by (a)
+  partition by list (b) (partition p1 values (1), partition p2 values (2));
+  insert into cte_pp_list select i, 1, 'v' || (i % 10) from generate_series(1, 1000) i;
+  insert into cte_pp_list select i, 2, 'w' || i from generate_series(1, 100000) i;
+  analyze cte_pp_list;
+
+  explain with stg as (select * from cte_pp_list where b = 1) select a, c || '' from stg;
+
+  Expected plan (estimate rows=1000):
+   Gather Motion 3:1  (slice1; segments: 3)  (cost=0.00..431.08 rows=1000 width=12)
+     ->  Result  (cost=0.00..431.03 rows=334 width=12)
+           ->  Sequence  (cost=0.00..431.03 rows=334 width=13)
+                 ->  Partition Selector for cte_pp_list (dynamic scan id: 1)  (cost=10.00..100.00 rows=34 width=4)
+                       Partitions selected: 1 (out of 2)
+                 ->  Dynamic Seq Scan on cte_pp_list (dynamic scan id: 1)  (cost=0.00..431.03 rows=334 width=13)
+                       Filter: (b = 1)
+   Optimizer: Pivotal Optimizer (GPORCA)
+
+  Without the fix the top estimate was rows=101000.
+  ]]></dxl:Comment>
+	<dxl:Thread Id="0">
+		<dxl:OptimizerConfig>
+			<dxl:EnumeratorConfig Id="0" PlanSamples="0" CostThreshold="0" />
+			<dxl:StatisticsConfig DampingFactorFilter="0.750000" DampingFactorJoin="0.000000"
+				DampingFactorGroupBy="0.750000" MaxStatsBuckets="100" />
+			<dxl:CTEConfig CTEInliningCutoff="0" />
+			<dxl:WindowOids RowNumber="3100" Rank="3101" />
+			<dxl:CostModelConfig CostModelType="1" SegmentsForCosting="3">
+				<dxl:CostParams>
+					<dxl:CostParam Name="NLJFactor" Value="1024.000000" LowerBound="1023.500000"
+						UpperBound="1024.500000" />
+				</dxl:CostParams>
+			</dxl:CostModelConfig>
+			<dxl:Hint JoinArityForAssociativityCommutativity="18" ArrayExpansionThreshold="100"
+				JoinOrderDynamicProgThreshold="10" BroadcastThreshold="100000"
+				EnforceConstraintsOnDML="false" PushGroupByBelowSetopThreshold="10"
+				XformBindThreshold="0" SkewFactor="0" />
+			<dxl:TraceFlags
+				Value="102074,102120,102146,102155,102156,103001,103014,103022,103027,103029,103038,103041,103045,104002,104003,104004,104005,105000,106000" />
+		</dxl:OptimizerConfig>
+		<dxl:Metadata SystemIds="0.GPDB">
+			<dxl:GPDBScalarOp Mdid="0.654.1.0" Name="||" ComparisonType="Other"
+				ReturnsNullOnNullInput="true" IsNDVPreserving="true">
+				<dxl:LeftType Mdid="0.25.1.0" />
+				<dxl:RightType Mdid="0.25.1.0" />
+				<dxl:ResultType Mdid="0.25.1.0" />
+				<dxl:OpFunc Mdid="0.1258.1.0" />
+			</dxl:GPDBScalarOp>
+			<dxl:Type Mdid="0.16.1.0" Name="bool" IsRedistributable="true" IsHashable="true"
+				IsMergeJoinable="true" IsComposite="false" IsTextRelated="false"
+				IsFixedLength="true" Length="1" PassByValue="true">
+				<dxl:DistrOpfamily Mdid="0.2222.1.0" />
+				<dxl:LegacyDistrOpfamily Mdid="0.7124.1.0" />
+				<dxl:EqualityOp Mdid="0.91.1.0" />
+				<dxl:InequalityOp Mdid="0.85.1.0" />
+				<dxl:LessThanOp Mdid="0.58.1.0" />
+				<dxl:LessThanEqualsOp Mdid="0.1694.1.0" />
+				<dxl:GreaterThanOp Mdid="0.59.1.0" />
+				<dxl:GreaterThanEqualsOp Mdid="0.1695.1.0" />
+				<dxl:ComparisonOp Mdid="0.1693.1.0" />
+				<dxl:ArrayType Mdid="0.1000.1.0" />
+				<dxl:MinAgg Mdid="0.0.0.0" />
+				<dxl:MaxAgg Mdid="0.0.0.0" />
+				<dxl:AvgAgg Mdid="0.0.0.0" />
+				<dxl:SumAgg Mdid="0.0.0.0" />
+				<dxl:CountAgg Mdid="0.2147.1.0" />
+			</dxl:Type>
+			<dxl:Type Mdid="0.23.1.0" Name="int4" IsRedistributable="true" IsHashable="true"
+				IsMergeJoinable="true" IsComposite="false" IsTextRelated="false"
+				IsFixedLength="true" Length="4" PassByValue="true">
+				<dxl:DistrOpfamily Mdid="0.1977.1.0" />
+				<dxl:LegacyDistrOpfamily Mdid="0.7100.1.0" />
+				<dxl:EqualityOp Mdid="0.96.1.0" />
+				<dxl:InequalityOp Mdid="0.518.1.0" />
+				<dxl:LessThanOp Mdid="0.97.1.0" />
+				<dxl:LessThanEqualsOp Mdid="0.523.1.0" />
+				<dxl:GreaterThanOp Mdid="0.521.1.0" />
+				<dxl:GreaterThanEqualsOp Mdid="0.525.1.0" />
+				<dxl:ComparisonOp Mdid="0.351.1.0" />
+				<dxl:ArrayType Mdid="0.1007.1.0" />
+				<dxl:MinAgg Mdid="0.2132.1.0" />
+				<dxl:MaxAgg Mdid="0.2116.1.0" />
+				<dxl:AvgAgg Mdid="0.2101.1.0" />
+				<dxl:SumAgg Mdid="0.2108.1.0" />
+				<dxl:CountAgg Mdid="0.2147.1.0" />
+			</dxl:Type>
+			<dxl:Type Mdid="0.25.1.0" Name="text" IsRedistributable="true" IsHashable="true"
+				IsMergeJoinable="true" IsComposite="false" IsTextRelated="true"
+				IsFixedLength="false" Length="-1" PassByValue="false">
+				<dxl:DistrOpfamily Mdid="0.1995.1.0" />
+				<dxl:LegacyDistrOpfamily Mdid="0.7105.1.0" />
+				<dxl:EqualityOp Mdid="0.98.1.0" />
+				<dxl:InequalityOp Mdid="0.531.1.0" />
+				<dxl:LessThanOp Mdid="0.664.1.0" />
+				<dxl:LessThanEqualsOp Mdid="0.665.1.0" />
+				<dxl:GreaterThanOp Mdid="0.666.1.0" />
+				<dxl:GreaterThanEqualsOp Mdid="0.667.1.0" />
+				<dxl:ComparisonOp Mdid="0.360.1.0" />
+				<dxl:ArrayType Mdid="0.1009.1.0" />
+				<dxl:MinAgg Mdid="0.2145.1.0" />
+				<dxl:MaxAgg Mdid="0.2129.1.0" />
+				<dxl:AvgAgg Mdid="0.0.0.0" />
+				<dxl:SumAgg Mdid="0.0.0.0" />
+				<dxl:CountAgg Mdid="0.2147.1.0" />
+			</dxl:Type>
+			<dxl:Type Mdid="0.26.1.0" Name="oid" IsRedistributable="true" IsHashable="true"
+				IsMergeJoinable="true" IsComposite="false" IsTextRelated="false"
+				IsFixedLength="true" Length="4" PassByValue="true">
+				<dxl:DistrOpfamily Mdid="0.1990.1.0" />
+				<dxl:LegacyDistrOpfamily Mdid="0.7109.1.0" />
+				<dxl:EqualityOp Mdid="0.607.1.0" />
+				<dxl:InequalityOp Mdid="0.608.1.0" />
+				<dxl:LessThanOp Mdid="0.609.1.0" />
+				<dxl:LessThanEqualsOp Mdid="0.611.1.0" />
+				<dxl:GreaterThanOp Mdid="0.610.1.0" />
+				<dxl:GreaterThanEqualsOp Mdid="0.612.1.0" />
+				<dxl:ComparisonOp Mdid="0.356.1.0" />
+				<dxl:ArrayType Mdid="0.1028.1.0" />
+				<dxl:MinAgg Mdid="0.2134.1.0" />
+				<dxl:MaxAgg Mdid="0.2118.1.0" />
+				<dxl:AvgAgg Mdid="0.0.0.0" />
+				<dxl:SumAgg Mdid="0.0.0.0" />
+				<dxl:CountAgg Mdid="0.2147.1.0" />
+			</dxl:Type>
+			<dxl:Type Mdid="0.27.1.0" Name="tid" IsRedistributable="true" IsHashable="true"
+				IsMergeJoinable="true" IsComposite="false" IsTextRelated="false"
+				IsFixedLength="true" Length="6" PassByValue="false">
+				<dxl:DistrOpfamily Mdid="0.7077.1.0" />
+				<dxl:LegacyDistrOpfamily Mdid="0.7110.1.0" />
+				<dxl:EqualityOp Mdid="0.387.1.0" />
+				<dxl:InequalityOp Mdid="0.402.1.0" />
+				<dxl:LessThanOp Mdid="0.2799.1.0" />
+				<dxl:LessThanEqualsOp Mdid="0.2801.1.0" />
+				<dxl:GreaterThanOp Mdid="0.2800.1.0" />
+				<dxl:GreaterThanEqualsOp Mdid="0.2802.1.0" />
+				<dxl:ComparisonOp Mdid="0.2794.1.0" />
+				<dxl:ArrayType Mdid="0.1010.1.0" />
+				<dxl:MinAgg Mdid="0.2798.1.0" />
+				<dxl:MaxAgg Mdid="0.2797.1.0" />
+				<dxl:AvgAgg Mdid="0.0.0.0" />
+				<dxl:SumAgg Mdid="0.0.0.0" />
+				<dxl:CountAgg Mdid="0.2147.1.0" />
+			</dxl:Type>
+			<dxl:Type Mdid="0.29.1.0" Name="cid" IsRedistributable="true" IsHashable="true"
+				IsMergeJoinable="false" IsComposite="false" IsTextRelated="false"
+				IsFixedLength="true" Length="4" PassByValue="true">
+				<dxl:DistrOpfamily Mdid="0.2226.1.0" />
+				<dxl:EqualityOp Mdid="0.385.1.0" />
+				<dxl:InequalityOp Mdid="0.0.0.0" />
+				<dxl:LessThanOp Mdid="0.0.0.0" />
+				<dxl:LessThanEqualsOp Mdid="0.0.0.0" />
+				<dxl:GreaterThanOp Mdid="0.0.0.0" />
+				<dxl:GreaterThanEqualsOp Mdid="0.0.0.0" />
+				<dxl:ComparisonOp Mdid="0.0.0.0" />
+				<dxl:ArrayType Mdid="0.1012.1.0" />
+				<dxl:MinAgg Mdid="0.0.0.0" />
+				<dxl:MaxAgg Mdid="0.0.0.0" />
+				<dxl:AvgAgg Mdid="0.0.0.0" />
+				<dxl:SumAgg Mdid="0.0.0.0" />
+				<dxl:CountAgg Mdid="0.2147.1.0" />
+			</dxl:Type>
+			<dxl:Type Mdid="0.28.1.0" Name="xid" IsRedistributable="true" IsHashable="true"
+				IsMergeJoinable="false" IsComposite="false" IsTextRelated="false"
+				IsFixedLength="true" Length="4" PassByValue="true">
+				<dxl:DistrOpfamily Mdid="0.2225.1.0" />
+				<dxl:EqualityOp Mdid="0.352.1.0" />
+				<dxl:InequalityOp Mdid="0.0.0.0" />
+				<dxl:LessThanOp Mdid="0.0.0.0" />
+				<dxl:LessThanEqualsOp Mdid="0.0.0.0" />
+				<dxl:GreaterThanOp Mdid="0.0.0.0" />
+				<dxl:GreaterThanEqualsOp Mdid="0.0.0.0" />
+				<dxl:ComparisonOp Mdid="0.0.0.0" />
+				<dxl:ArrayType Mdid="0.1011.1.0" />
+				<dxl:MinAgg Mdid="0.0.0.0" />
+				<dxl:MaxAgg Mdid="0.0.0.0" />
+				<dxl:AvgAgg Mdid="0.0.0.0" />
+				<dxl:SumAgg Mdid="0.0.0.0" />
+				<dxl:CountAgg Mdid="0.2147.1.0" />
+			</dxl:Type>
+			<dxl:ColumnStatistics Mdid="1.16461.1.0.2" Name="c" Width="5.000000" NullFreq="0.000000"
+				NdvRemain="89833.000000" FreqRemain="0.990099" ColStatsMissing="false">
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY1"
+						LintValue="1881749656" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY1"
+						LintValue="1881749656" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY0"
+						LintValue="2104736397" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY0"
+						LintValue="2104736397" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYw"
+						LintValue="2522707665" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYw"
+						LintValue="2522707665" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYy"
+						LintValue="2691310782" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYy"
+						LintValue="2691310782" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYz"
+						LintValue="2968534911" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYz"
+						LintValue="2968534911" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYx"
+						LintValue="2980254956" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnYx"
+						LintValue="2980254956" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY2"
+						LintValue="3030161447" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY2"
+						LintValue="3030161447" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY4"
+						LintValue="3392706312" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY4"
+						LintValue="3392706312" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY5"
+						LintValue="3707106198" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY5"
+						LintValue="3707106198" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.00099009904079139"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY3"
+						LintValue="4156933359" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.25.1.0" Value="AAAABnY3"
+						LintValue="4156933359" />
+				</dxl:StatsBucket>
+			</dxl:ColumnStatistics>
+			<dxl:GPDBScalarOp Mdid="0.96.1.0" Name="=" ComparisonType="Eq"
+				ReturnsNullOnNullInput="true" IsNDVPreserving="false">
+				<dxl:LeftType Mdid="0.23.1.0" />
+				<dxl:RightType Mdid="0.23.1.0" />
+				<dxl:ResultType Mdid="0.16.1.0" />
+				<dxl:OpFunc Mdid="0.65.1.0" />
+				<dxl:Commutator Mdid="0.96.1.0" />
+				<dxl:InverseOp Mdid="0.518.1.0" />
+				<dxl:HashOpfamily Mdid="0.1977.1.0" />
+				<dxl:LegacyHashOpfamily Mdid="0.7100.1.0" />
+				<dxl:Opfamilies>
+					<dxl:Opfamily Mdid="0.1976.1.0" />
+					<dxl:Opfamily Mdid="0.1977.1.0" />
+					<dxl:Opfamily Mdid="0.7027.1.0" />
+					<dxl:Opfamily Mdid="0.7100.1.0" />
+				</dxl:Opfamilies>
+			</dxl:GPDBScalarOp>
+			<dxl:ColumnStatistics Mdid="1.16461.1.0.1" Name="b" Width="4.000000" NullFreq="0.000000"
+				NdvRemain="0.000000" FreqRemain="0.000000" ColStatsMissing="false">
+				<dxl:StatsBucket Frequency="0.00990089122205973"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="1" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.23.1.0" Value="1" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.99008911848068237"
+					DistinctValues="1.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="2" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.23.1.0" Value="2" />
+				</dxl:StatsBucket>
+			</dxl:ColumnStatistics>
+			<dxl:ColumnStatistics Mdid="1.16461.1.0.0" Name="a" Width="4.000000" NullFreq="0.000000"
+				NdvRemain="0.000000" FreqRemain="0.000000" ColStatsMissing="false">
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="1" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="1037" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="1037" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="2069" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="2069" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="3091" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="3091" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="4019" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="4019" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="4917" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="4917" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="5955" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="5955" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="6935" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="6935" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="7829" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="7829" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="8843" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="8843" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="9943" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="9943" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="10904" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="10904" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="11855" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="11855" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="12872" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="12872" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="13848" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="13848" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="14918" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="14918" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="15962" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="15962" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="16956" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="16956" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="17972" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="17972" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="19017" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="19017" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="20100" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="20100" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="21139" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="21139" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="22105" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="22105" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="23078" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="23078" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="24098" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="24098" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="25087" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="25087" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="26138" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="26138" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="27105" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="27105" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="28028" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="28028" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="29070" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="29070" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="30087" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="30087" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="31098" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="31098" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="32142" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="32142" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="33110" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="33110" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="34069" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="34069" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="35111" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="35111" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="36148" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="36148" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="37123" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="37123" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="38178" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="38178" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="39144" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="39144" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="40137" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="40137" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="41113" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="41113" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="42092" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="42092" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="43013" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="43013" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="43990" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="43990" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="45016" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="45016" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="45930" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="45930" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="46964" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="46964" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="47951" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="47951" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="48940" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="48940" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="49941" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="49941" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="50925" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="50925" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="51901" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="51901" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="52930" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="52930" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="54033" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="54033" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="54984" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="54984" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="56046" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="56046" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="57073" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="57073" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="58020" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="58020" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="59076" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="59076" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="60117" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="60117" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="61041" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="61041" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="62010" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="62010" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="63014" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="63014" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="63983" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="63983" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="65036" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="65036" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="66067" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="66067" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="67047" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="67047" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="68026" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="68026" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="69027" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="69027" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="70039" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="70039" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="71044" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="71044" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="72021" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="72021" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="73010" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="73010" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="73910" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="73910" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="74894" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="74894" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="75867" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="75867" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="76786" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="76786" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="77863" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="77863" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="78855" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="78855" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="79830" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="79830" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="80803" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="80803" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="81785" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="81785" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="82759" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="82759" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="83784" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="83784" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="84795" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="84795" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="85812" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="85812" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="86748" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="86748" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="87791" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="87791" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="88820" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="88820" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="89841" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="89841" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="90874" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="90874" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="91915" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="91915" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="92879" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="92879" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="93875" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="93875" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="94872" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="94872" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="95935" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="95935" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="96964" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="96964" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="97972" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="97972" />
+					<dxl:UpperBound Closed="false" TypeMdid="0.23.1.0" Value="99025" />
+				</dxl:StatsBucket>
+				<dxl:StatsBucket Frequency="0.01000000000000000"
+					DistinctValues="1010.00000000000000000">
+					<dxl:LowerBound Closed="true" TypeMdid="0.23.1.0" Value="99025" />
+					<dxl:UpperBound Closed="true" TypeMdid="0.23.1.0" Value="99999" />
+				</dxl:StatsBucket>
+			</dxl:ColumnStatistics>
+			<dxl:RelationStatistics Mdid="2.16461.1.0" Name="cte_pp_list" Rows="101000.000000"
+				RelPages="0" RelAllVisible="0" EmptyRelation="false" />
+			<dxl:Relation Mdid="6.16461.1.0" Name="cte_pp_list" IsTemporary="false" HasOids="false"
+				StorageType="Heap" DistributionPolicy="Hash" DistributionColumns="0" Keys="8,9,3"
+				PartitionColumns="1" PartitionTypes="l" NumberLeafPartitions="2">
+				<dxl:Columns>
+					<dxl:Column Name="a" Attno="1" Mdid="0.23.1.0" Nullable="true" ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="b" Attno="2" Mdid="0.23.1.0" Nullable="true" ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="c" Attno="3" Mdid="0.25.1.0" Nullable="true" ColWidth="5">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="ctid" Attno="-1" Mdid="0.27.1.0" Nullable="false" ColWidth="6">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="xmin" Attno="-3" Mdid="0.28.1.0" Nullable="false" ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="cmin" Attno="-4" Mdid="0.29.1.0" Nullable="false" ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="xmax" Attno="-5" Mdid="0.28.1.0" Nullable="false" ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="cmax" Attno="-6" Mdid="0.29.1.0" Nullable="false" ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="tableoid" Attno="-7" Mdid="0.26.1.0" Nullable="false"
+						ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+					<dxl:Column Name="gp_segment_id" Attno="-8" Mdid="0.23.1.0" Nullable="false"
+						ColWidth="4">
+						<dxl:DefaultValue />
+					</dxl:Column>
+				</dxl:Columns>
+				<dxl:IndexInfoList />
+				<dxl:Triggers />
+				<dxl:CheckConstraints />
+				<dxl:DistrOpfamilies>
+					<dxl:DistrOpfamily Mdid="0.1977.1.0" />
+				</dxl:DistrOpfamilies>
+			</dxl:Relation>
+		</dxl:Metadata>
+		<dxl:Query>
+			<dxl:OutputColumns>
+				<dxl:Ident ColId="11" ColName="a" TypeMdid="0.23.1.0" />
+				<dxl:Ident ColId="14" ColName="?column?" TypeMdid="0.25.1.0" />
+			</dxl:OutputColumns>
+			<dxl:CTEList>
+				<dxl:LogicalCTEProducer CTEId="1" Columns="1,2,3">
+					<dxl:LogicalSelect>
+						<dxl:Comparison ComparisonOperator="=" OperatorMdid="0.96.1.0">
+							<dxl:Ident ColId="2" ColName="b" TypeMdid="0.23.1.0" />
+							<dxl:ConstValue TypeMdid="0.23.1.0" Value="1" />
+						</dxl:Comparison>
+						<dxl:LogicalGet>
+							<dxl:TableDescriptor Mdid="6.16461.1.0" TableName="cte_pp_list">
+								<dxl:Columns>
+									<dxl:Column ColId="1" Attno="1" ColName="a" TypeMdid="0.23.1.0"
+										ColWidth="4" />
+									<dxl:Column ColId="2" Attno="2" ColName="b" TypeMdid="0.23.1.0"
+										ColWidth="4" />
+									<dxl:Column ColId="3" Attno="3" ColName="c" TypeMdid="0.25.1.0"
+										ColWidth="5" />
+									<dxl:Column ColId="4" Attno="-1" ColName="ctid"
+										TypeMdid="0.27.1.0" ColWidth="6" />
+									<dxl:Column ColId="5" Attno="-3" ColName="xmin"
+										TypeMdid="0.28.1.0" ColWidth="4" />
+									<dxl:Column ColId="6" Attno="-4" ColName="cmin"
+										TypeMdid="0.29.1.0" ColWidth="4" />
+									<dxl:Column ColId="7" Attno="-5" ColName="xmax"
+										TypeMdid="0.28.1.0" ColWidth="4" />
+									<dxl:Column ColId="8" Attno="-6" ColName="cmax"
+										TypeMdid="0.29.1.0" ColWidth="4" />
+									<dxl:Column ColId="9" Attno="-7" ColName="tableoid"
+										TypeMdid="0.26.1.0" ColWidth="4" />
+									<dxl:Column ColId="10" Attno="-8" ColName="gp_segment_id"
+										TypeMdid="0.23.1.0" ColWidth="4" />
+								</dxl:Columns>
+							</dxl:TableDescriptor>
+						</dxl:LogicalGet>
+					</dxl:LogicalSelect>
+				</dxl:LogicalCTEProducer>
+			</dxl:CTEList>
+			<dxl:LogicalCTEAnchor CTEId="1">
+				<dxl:LogicalProject>
+					<dxl:ProjList>
+						<dxl:ProjElem ColId="14" Alias="?column?">
+							<dxl:OpExpr OperatorName="||" OperatorMdid="0.654.1.0"
+								OperatorType="0.25.1.0">
+								<dxl:Ident ColId="13" ColName="c" TypeMdid="0.25.1.0" />
+								<dxl:ConstValue TypeMdid="0.25.1.0" Value="AAAABA=="
+									LintValue="2817148525" />
+							</dxl:OpExpr>
+						</dxl:ProjElem>
+					</dxl:ProjList>
+					<dxl:LogicalCTEConsumer CTEId="1" Columns="11,12,13" />
+				</dxl:LogicalProject>
+			</dxl:LogicalCTEAnchor>
+		</dxl:Query>
+		<dxl:Plan Id="0" SpaceSize="1">
+			<dxl:GatherMotion InputSegments="0,1,2" OutputSegments="-1">
+				<dxl:Properties>
+					<dxl:Cost StartupCost="0" TotalCost="431.075629" Rows="999.990013" Width="12" />
+				</dxl:Properties>
+				<dxl:ProjList>
+					<dxl:ProjElem ColId="10" Alias="a">
+						<dxl:Ident ColId="10" ColName="a" TypeMdid="0.23.1.0" />
+					</dxl:ProjElem>
+					<dxl:ProjElem ColId="20" Alias="?column?">
+						<dxl:Ident ColId="20" ColName="?column?" TypeMdid="0.25.1.0" />
+					</dxl:ProjElem>
+				</dxl:ProjList>
+				<dxl:Filter />
+				<dxl:SortingColumnList />
+				<dxl:Result>
+					<dxl:Properties>
+						<dxl:Cost StartupCost="0" TotalCost="431.030910" Rows="999.990013"
+							Width="12" />
+					</dxl:Properties>
+					<dxl:ProjList>
+						<dxl:ProjElem ColId="10" Alias="a">
+							<dxl:Ident ColId="10" ColName="a" TypeMdid="0.23.1.0" />
+						</dxl:ProjElem>
+						<dxl:ProjElem ColId="20" Alias="?column?">
+							<dxl:OpExpr OperatorName="||" OperatorMdid="0.654.1.0"
+								OperatorType="0.25.1.0">
+								<dxl:Ident ColId="12" ColName="c" TypeMdid="0.25.1.0" />
+								<dxl:ConstValue TypeMdid="0.25.1.0" Value="AAAABA=="
+									LintValue="2817148525" />
+							</dxl:OpExpr>
+						</dxl:ProjElem>
+					</dxl:ProjList>
+					<dxl:Filter />
+					<dxl:OneTimeFilter />
+					<dxl:Sequence>
+						<dxl:Properties>
+							<dxl:Cost StartupCost="0" TotalCost="431.026910" Rows="999.990013"
+								Width="13" />
+						</dxl:Properties>
+						<dxl:ProjList>
+							<dxl:ProjElem ColId="10" Alias="a">
+								<dxl:Ident ColId="10" ColName="a" TypeMdid="0.23.1.0" />
+							</dxl:ProjElem>
+							<dxl:ProjElem ColId="11" Alias="b">
+								<dxl:Ident ColId="11" ColName="b" TypeMdid="0.23.1.0" />
+							</dxl:ProjElem>
+							<dxl:ProjElem ColId="12" Alias="c">
+								<dxl:Ident ColId="12" ColName="c" TypeMdid="0.25.1.0" />
+							</dxl:ProjElem>
+						</dxl:ProjList>
+						<dxl:PartitionSelector RelationMdid="6.16461.1.0" PartitionLevels="1"
+							ScanId="1">
+							<dxl:Properties>
+								<dxl:Cost StartupCost="10" TotalCost="100" Rows="100" Width="4" />
+							</dxl:Properties>
+							<dxl:ProjList />
+							<dxl:PartEqFilters>
+								<dxl:PartEqFilterElems>
+									<dxl:ConstValue TypeMdid="0.23.1.0" Value="1" />
+								</dxl:PartEqFilterElems>
+							</dxl:PartEqFilters>
+							<dxl:PartFilters>
+								<dxl:ConstValue TypeMdid="0.16.1.0" Value="true" />
+							</dxl:PartFilters>
+							<dxl:ResidualFilter>
+								<dxl:ConstValue TypeMdid="0.16.1.0" Value="true" />
+							</dxl:ResidualFilter>
+							<dxl:PropagationExpression>
+								<dxl:ConstValue TypeMdid="0.23.1.0" Value="1" />
+							</dxl:PropagationExpression>
+							<dxl:PrintableFilter>
+								<dxl:Comparison ComparisonOperator="=" OperatorMdid="0.96.1.0">
+									<dxl:Ident ColId="11" ColName="b" TypeMdid="0.23.1.0" />
+									<dxl:ConstValue TypeMdid="0.23.1.0" Value="1" />
+								</dxl:Comparison>
+							</dxl:PrintableFilter>
+						</dxl:PartitionSelector>
+						<dxl:DynamicTableScan PartIndexId="1">
+							<dxl:Properties>
+								<dxl:Cost StartupCost="0" TotalCost="431.026910" Rows="999.990013"
+									Width="13" />
+							</dxl:Properties>
+							<dxl:ProjList>
+								<dxl:ProjElem ColId="10" Alias="a">
+									<dxl:Ident ColId="10" ColName="a" TypeMdid="0.23.1.0" />
+								</dxl:ProjElem>
+								<dxl:ProjElem ColId="11" Alias="b">
+									<dxl:Ident ColId="11" ColName="b" TypeMdid="0.23.1.0" />
+								</dxl:ProjElem>
+								<dxl:ProjElem ColId="12" Alias="c">
+									<dxl:Ident ColId="12" ColName="c" TypeMdid="0.25.1.0" />
+								</dxl:ProjElem>
+							</dxl:ProjList>
+							<dxl:Filter>
+								<dxl:Comparison ComparisonOperator="=" OperatorMdid="0.96.1.0">
+									<dxl:Ident ColId="11" ColName="b" TypeMdid="0.23.1.0" />
+									<dxl:ConstValue TypeMdid="0.23.1.0" Value="1" />
+								</dxl:Comparison>
+							</dxl:Filter>
+							<dxl:TableDescriptor Mdid="6.16461.1.0" TableName="cte_pp_list">
+								<dxl:Columns>
+									<dxl:Column ColId="10" Attno="1" ColName="a" TypeMdid="0.23.1.0"
+										ColWidth="4" />
+									<dxl:Column ColId="11" Attno="2" ColName="b" TypeMdid="0.23.1.0"
+										ColWidth="4" />
+									<dxl:Column ColId="12" Attno="3" ColName="c" TypeMdid="0.25.1.0"
+										ColWidth="5" />
+									<dxl:Column ColId="13" Attno="-1" ColName="ctid"
+										TypeMdid="0.27.1.0" ColWidth="6" />
+									<dxl:Column ColId="14" Attno="-3" ColName="xmin"
+										TypeMdid="0.28.1.0" ColWidth="4" />
+									<dxl:Column ColId="15" Attno="-4" ColName="cmin"
+										TypeMdid="0.29.1.0" ColWidth="4" />
+									<dxl:Column ColId="16" Attno="-5" ColName="xmax"
+										TypeMdid="0.28.1.0" ColWidth="4" />
+									<dxl:Column ColId="17" Attno="-6" ColName="cmax"
+										TypeMdid="0.29.1.0" ColWidth="4" />
+									<dxl:Column ColId="18" Attno="-7" ColName="tableoid"
+										TypeMdid="0.26.1.0" ColWidth="4" />
+									<dxl:Column ColId="19" Attno="-8" ColName="gp_segment_id"
+										TypeMdid="0.23.1.0" ColWidth="4" />
+								</dxl:Columns>
+							</dxl:TableDescriptor>
+						</dxl:DynamicTableScan>
+					</dxl:Sequence>
+				</dxl:Result>
+			</dxl:GatherMotion>
+		</dxl:Plan>
+	</dxl:Thread>
+</dxl:DXLMessage>
