@@ -564,11 +564,23 @@ CvtChunksToTup(TupleChunkList tcList, SerTupInfo *pSerInfo, TupleRemapper *remap
 		char	   *pos;
 
 		/* Sanity-check the chunk types, and compute total length. */
+		if (firstTcItem->chunk_length < TUPLE_CHUNK_HEADER_SIZE)
+			ereport(ERROR,
+					(errcode(ERRCODE_PROTOCOL_VIOLATION),
+					 errmsg("chunk length %d is smaller than the chunk header",
+							firstTcItem->chunk_length)));
+
 		total_len = firstTcItem->chunk_length - TUPLE_CHUNK_HEADER_SIZE;
 
 		tcItem = firstTcItem->p_next;
 		while (tcItem != NULL)
 		{
+			if (tcItem->chunk_length < TUPLE_CHUNK_HEADER_SIZE)
+				ereport(ERROR,
+						(errcode(ERRCODE_PROTOCOL_VIOLATION),
+						 errmsg("chunk length %d is smaller than the chunk header",
+								tcItem->chunk_length)));
+
 			int			this_len = tcItem->chunk_length - TUPLE_CHUNK_HEADER_SIZE;
 
 			GetChunkType(tcItem, &tcType);
@@ -638,9 +650,33 @@ CvtChunksToTup(TupleChunkList tcList, SerTupInfo *pSerInfo, TupleRemapper *remap
 		char	   *pos = serData.data;
 		int			tupbodylen;
 
+		/*
+		 * The serialized tuple must at least hold its own length field.
+		 */
+		if (serData.len < (int) sizeof(int32))
+			ereport(ERROR,
+					(errcode(ERRCODE_PROTOCOL_VIOLATION),
+					 errmsg("serialized tuple data is too short: %d bytes",
+							serData.len)));
+
 		/* read length */
 		memcpy(&tupbodylen, pos, sizeof(tupbodylen));
 		pos += sizeof(tupbodylen);
+
+		/*
+		 * The declared tuple body length must not exceed what was
+		 * actually received, and negative values other than the
+		 * record-cache magic are invalid.  Without this check an
+		 * oversized or negative tupbodylen is handed straight to
+		 * memcpy() below: an out-of-bounds read of the senders
+		 * choosing on the receiving backend.
+		 */
+		if (tupbodylen != RECORD_CACHE_MAGIC_TUPLEN &&
+			(tupbodylen < 0 || tupbodylen > serData.len - (int) sizeof(int32)))
+			ereport(ERROR,
+					(errcode(ERRCODE_PROTOCOL_VIOLATION),
+					 errmsg("invalid tuple body length %d (received %d bytes)",
+							tupbodylen, serData.len)));
 
 		if (tupbodylen == RECORD_CACHE_MAGIC_TUPLEN)
 		{
@@ -648,8 +684,20 @@ CvtChunksToTup(TupleChunkList tcList, SerTupInfo *pSerInfo, TupleRemapper *remap
 			int			size;
 			List	   *typelist;
 
+			if (serData.len - (int) sizeof(int32) < (int) sizeof(int32))
+				ereport(ERROR,
+						(errcode(ERRCODE_PROTOCOL_VIOLATION),
+						 errmsg("serialized record type cache is too short: %d bytes",
+							serData.len)));
+
 			memcpy(&size, pos, sizeof(size));
 			pos += sizeof(size);
+
+			if (size < 0 || size > serData.len - (int) (pos - serData.data))
+				ereport(ERROR,
+						(errcode(ERRCODE_PROTOCOL_VIOLATION),
+						 errmsg("record type cache size %d exceeds received data (%d bytes)",
+								size, serData.len)));
 
 			typelist = (List *) deserializeNode(pos, size);
 			pos += size;
