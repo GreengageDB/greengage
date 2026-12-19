@@ -57,8 +57,8 @@ CDXLLogicalConstTable::CDXLLogicalConstTable(
 //---------------------------------------------------------------------------
 CDXLLogicalConstTable::~CDXLLogicalConstTable()
 {
-	m_col_descr_array->Release();
-	m_const_tuples_datum_array->Release();
+	CRefCount::SafeRelease(m_col_descr_array);
+	CRefCount::SafeRelease(m_const_tuples_datum_array);
 }
 
 //---------------------------------------------------------------------------

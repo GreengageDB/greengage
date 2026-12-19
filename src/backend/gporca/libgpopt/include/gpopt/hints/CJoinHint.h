@@ -139,7 +139,7 @@ public:
 
 	~CJoinHint() override
 	{
-		m_join_node->Release();
+		CRefCount::SafeRelease(m_join_node);
 		CRefCount::SafeRelease(m_aliases);
 	}
 
