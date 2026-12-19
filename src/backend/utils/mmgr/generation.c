@@ -510,6 +510,9 @@ GenerationFree(MemoryContext context, void *pointer)
 	chunk->requested_size = 0;
 #endif
 
+	/* For ASan; Valgrind gets the same from VALGRIND_MEMPOOL_FREE() */
+	VALGRIND_MAKE_MEM_NOACCESS(pointer, chunk->size);
+
 	block->nfree += 1;
 
 	Assert(block->nchunks > 0);
