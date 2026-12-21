@@ -251,7 +251,12 @@ CParseHandlerMetadata::GetSrcSysIdArray(const Attributes &attrs,
 		// get sysid components
 		XMLStringTokenizer xml_str_sys_id_tokenizer(
 			xml_str_sys_id, CDXLTokens::XmlstrToken(EdxltokenDot));
-		GPOS_ASSERT(2 == xml_str_sys_id_tokenizer.countTokens());
+		if (2 != xml_str_sys_id_tokenizer.countTokens())
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::XmlstrToken(dxl_token_element),
+					   "invalid system id format, expected <type>.<name>");
+		}
 
 		XMLCh *xml_str_type = xml_str_sys_id_tokenizer.nextToken();
 		ULONG type = CDXLOperatorFactory::ConvertAttrValueToUlong(

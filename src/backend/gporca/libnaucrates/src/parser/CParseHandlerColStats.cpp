@@ -71,6 +71,13 @@ CParseHandlerColStats::StartElement(const XMLCh *const element_uri,
 		IMDId *mdid = CDXLOperatorFactory::ExtractConvertAttrValueToMdId(
 			m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
 			EdxltokenColumnStats);
+
+		if (IMDId::EmdidColStats != mdid->MdidType())
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::XmlstrToken(EdxltokenMdid),
+					   "invalid column stats id");
+		}
 		m_mdid = CMDIdColStats::CastMdid(mdid);
 
 		// parse column name

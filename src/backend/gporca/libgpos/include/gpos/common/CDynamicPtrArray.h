@@ -316,16 +316,7 @@ public:
 	T *
 	operator[](ULONG pos) const
 	{
-		/*
-		 * GPOS_ASSERT compiles out in release builds, where a wrong
-		 * index becomes an unchecked out-of-bounds read.  Raise instead,
-		 * so a malformed caller fails cleanly on any build type.
-		 */
-		if (pos >= m_size)
-		{
-			GPOS_RAISE(CException::ExmaSystem, CException::ExmiInvalid,
-					   "out of bounds array access");
-		}
+		GPOS_RTL_ASSERT(pos < m_size && "Out of bounds access");
 		return (T *) m_elems[pos];
 	}
 

@@ -330,6 +330,13 @@ CParseHandlerMDType::EndElement(const XMLCh *const,	 // element_uri,
 
 		// TODO:  - Jan 30, 2012; add support for other types of mdids
 
+		if (IMDId::EmdidGeneral != m_mdid->MdidType())
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::XmlstrToken(EdxltokenMdid),
+					   "invalid type id");
+		}
+
 		const CMDIdGPDB *pmdidGPDB = CMDIdGPDB::CastMdid(m_mdid);
 
 		switch (pmdidGPDB->Oid())

@@ -2341,7 +2341,10 @@ CDXLOperatorFactory::MakeMdIdFromStr(CDXLMemoryManager *dxl_memory_manager,
 			break;
 
 		default:
-			GPOS_ASSERT(!"Unrecognized mdid type");
+			// the mdid type token comes from the document
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::XmlstrToken(target_attr),
+					   "unrecognized mdid type");
 	}
 
 	remaining_tokens->Release();
@@ -3669,7 +3672,12 @@ CDXLOperatorFactory::Sysid(CDXLMemoryManager *dxl_memory_manager,
 	// get sysid components
 	XMLStringTokenizer sys_id_components(xml_val,
 										 CDXLTokens::XmlstrToken(EdxltokenDot));
-	GPOS_ASSERT(2 == sys_id_components.countTokens());
+	if (2 != sys_id_components.countTokens())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::XmlstrToken(target_elem),
+				   "invalid system id format, expected <type>.<name>");
+	}
 
 	XMLCh *sys_id_comp = sys_id_components.nextToken();
 	ULONG type = CDXLOperatorFactory::ConvertAttrValueToUlong(
@@ -3740,7 +3748,12 @@ CDXLOperatorFactory::MakeWindowRef(CDXLMemoryManager *dxl_memory_manager,
 			break;
 		}
 	}
-	GPOS_ASSERT(EdxlwinstageSentinel != dxl_win_stage);
+	if (EdxlwinstageSentinel == dxl_win_stage)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::XmlstrToken(EdxltokenWindowrefStrategy),
+				   "invalid window frame strategy");
+	}
 
 	return GPOS_NEW(mp) CDXLScalarWindowRef(
 		mp, mdid_func, mdid_return_type, is_distinct, is_star_arg,

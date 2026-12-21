@@ -81,6 +81,13 @@ CParseHandlerRelStats::StartElement(const XMLCh *const,	 // element_uri,
 		m_parse_handler_mgr->GetDXLMemoryManager(), attrs, EdxltokenMdid,
 		EdxltokenRelationStats);
 
+	if (IMDId::EmdidRelStats != mdid->MdidType())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::XmlstrToken(EdxltokenMdid),
+				   "invalid relation stats id");
+	}
+
 	// parse rows
 
 	CDouble rows = CDXLOperatorFactory::ExtractConvertAttrValueToDouble(

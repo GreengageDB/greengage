@@ -150,9 +150,20 @@ CParseHandlerSearchStage::EndElement(const XMLCh *const,  // element_uri,
 	{
 		CParseHandlerXform *xform_set_parse_handler =
 			dynamic_cast<CParseHandlerXform *>((*this)[idx]);
-		BOOL fSet GPOS_ASSERTS_ONLY =
-			m_xforms->ExchangeSet(xform_set_parse_handler->GetXform()->Exfid());
-		GPOS_ASSERT(!fSet);
+
+		// every child must be an xform handler
+		if (nullptr == xform_set_parse_handler)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenSearchStage));
+		}
+
+		if (m_xforms->ExchangeSet(xform_set_parse_handler->GetXform()->Exfid()))
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::XmlstrToken(EdxltokenSearchStage),
+					   "duplicate xform id in search stage");
+		}
 	}
 
 	// deactivate handler
