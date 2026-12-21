@@ -564,22 +564,14 @@ CvtChunksToTup(TupleChunkList tcList, SerTupInfo *pSerInfo, TupleRemapper *remap
 		char	   *pos;
 
 		/* Sanity-check the chunk types, and compute total length. */
-		if (firstTcItem->chunk_length < TUPLE_CHUNK_HEADER_SIZE)
-			ereport(ERROR,
-					(errcode(ERRCODE_PROTOCOL_VIOLATION),
-					 errmsg("chunk length %d is smaller than the chunk header",
-							firstTcItem->chunk_length)));
+		Assert(firstTcItem->chunk_length >= TUPLE_CHUNK_HEADER_SIZE);
 
 		total_len = firstTcItem->chunk_length - TUPLE_CHUNK_HEADER_SIZE;
 
 		tcItem = firstTcItem->p_next;
 		while (tcItem != NULL)
 		{
-			if (tcItem->chunk_length < TUPLE_CHUNK_HEADER_SIZE)
-				ereport(ERROR,
-						(errcode(ERRCODE_PROTOCOL_VIOLATION),
-						 errmsg("chunk length %d is smaller than the chunk header",
-								tcItem->chunk_length)));
+			Assert(tcItem->chunk_length >= TUPLE_CHUNK_HEADER_SIZE);
 
 			int			this_len = tcItem->chunk_length - TUPLE_CHUNK_HEADER_SIZE;
 

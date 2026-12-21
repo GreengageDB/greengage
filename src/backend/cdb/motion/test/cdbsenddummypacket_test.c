@@ -440,7 +440,35 @@ test_cvt_chunks_whole_chunk_length_below_header(void **state)
 					 "serialized tuple data is too short: %d bytes");
 }
 
-/* TC_PARTIAL_START whose first chunk is shorter than the header. */
+/* Same, for Assert traps: FATAL via ExceptionalCondition, no errcode. */
+static void
+expect_cvt_trap(TupleChunkList tcList)
+{
+	MemoryContext oldcxt = MemoryContextSwitchTo(exception_cxt);
+	SerTupInfo	serInfo;
+
+	memset(&serInfo, 0, sizeof(serInfo));
+	reported_elevel = 0;
+	reported_sqlerrcode = 0;
+
+	PG_TRY();
+	{
+		(void) CvtChunksToTup(tcList, &serInfo, NULL);
+	}
+	PG_CATCH();
+	{
+		MemoryContextSwitchTo(exception_cxt);
+		FlushErrorState();
+	}
+	PG_END_TRY();
+
+	MemoryContextSwitchTo(oldcxt);
+
+	assert_int_equal(reported_elevel, FATAL);
+}
+
+/* TC_PARTIAL_START whose first chunk is shorter than the header: the
+ * assert on the RecvTupleChunk chunk_length invariant traps. */
 static void
 test_cvt_chunks_partial_start_length_below_header(void **state)
 {
@@ -450,8 +478,7 @@ test_cvt_chunks_partial_start_length_below_header(void **state)
 	tcList.p_first = make_chunk(TUPLE_CHUNK_HEADER_SIZE - 1, TC_PARTIAL_START);
 	tcList.num_chunks = 1;
 
-	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
-					 "chunk length %d is smaller than the chunk header");
+	expect_cvt_trap(&tcList);
 }
 
 /* A well-formed first chunk, then a TC_PARTIAL_END below the header size. */
@@ -467,8 +494,7 @@ test_cvt_chunks_partial_end_length_below_header(void **state)
 	tcList.p_first = first;
 	tcList.num_chunks = 2;
 
-	expect_cvt_error(&tcList, ERRCODE_PROTOCOL_VIOLATION,
-					 "chunk length %d is smaller than the chunk header");
+	expect_cvt_trap(&tcList);
 }
 
 /* Valid lengths, wrong chunk types: the length guards must not fire. */
