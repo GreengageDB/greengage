@@ -9,6 +9,7 @@
 # import Python standard library modules
 import csv
 import gzip
+import io
 import locale
 import os
 import os.path
@@ -231,7 +232,7 @@ def openInputFile(ifn, options):
     # Open input file, unless reading from stdin
     if ifn == '-':
         ifn = zname = 'stdin'
-        fileIn = sys.stdin
+        fileIn = sys.stdin.buffer if unzip else sys.stdin
     else:
         ifn = os.path.abspath(ifn)
         # In case a coordinator or segment instance's data directory name
@@ -245,12 +246,17 @@ def openInputFile(ifn, options):
             zname = zname[0:-3]
             if os.path.splitext(zname)[1] == '':
                 zname += '.log'
-        fileIn = open(ifn, (unzip and 'rb') or 'r')
+        if unzip:
+            fileIn = open(ifn, 'rb')
+        else:
+            fileIn = open(ifn, 'r', newline='')
         filesToClose.append(fileIn)
 
     # Set up input decompression
     if unzip:
         fileIn = gzip.GzipFile(zname, 'rb', fileobj=fileIn)
+        filesToClose.insert(0, fileIn)
+        fileIn = io.TextIOWrapper(fileIn, newline='')
         filesToClose.insert(0, fileIn)
 
     if zname.endswith('.csv'):
@@ -274,14 +280,9 @@ def openOutputFile(ifn, zname, options):
     if zipout:
         omode += 'b'
 
-    # Open output file in binary mode so as not to disturb the
-    # original line ending control characters.
-    else:
-        omode += 'b'
-
     # Open output file, unless writing to stdout
     if options.out is None:
-        fileOut = sys.stdout
+        fileOut = sys.stdout.buffer if zipout else sys.stdout
     else:
         # let error messages show full path in case something goes wrong
         ofn = os.path.abspath(options.out)
@@ -304,8 +305,12 @@ def openOutputFile(ifn, zname, options):
         if not os.access(odn, os.W_OK):
             raise IOError('output directory not found or not writable: %s' % odn)
 
-        # open the file
-        fileOut = open(ofn, omode)
+        # open the file; use newline='' in text mode so as not to disturb the
+        # original line ending control characters
+        if zipout:
+            fileOut = open(ofn, omode)
+        else:
+            fileOut = open(ofn, omode, newline='')
         filesToClose.append(fileOut)
 
         if options.verbose:
@@ -319,6 +324,8 @@ def openOutputFile(ifn, zname, options):
         fileOut = gzip.GzipFile(zname, omode,
                                 compresslevel=int(options.zip),
                                 fileobj=fileOut)
+        filesToClose.insert(0, fileOut)
+        fileOut = io.TextIOWrapper(fileOut, newline='')
         filesToClose.insert(0, fileOut)
 
     return fileOut, filesToClose
@@ -453,7 +460,7 @@ try:
             # Write filtered lines to output file.  Don't append \n to
             # each line, because the original line ends are still there.
             for line in filteredInput:
-                print(line, file=fileOut)
+                print(line, end='', file=fileOut)
 
             # Close input and output files
             for file in inputFilesToClose:
