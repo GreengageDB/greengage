@@ -72,6 +72,7 @@
 #include "storage/smgr.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
+#include "utils/faultinjector.h"
 #include "utils/fmgroids.h"
 #include "utils/inval.h"
 #include "utils/lsyscache.h"
@@ -2671,11 +2672,34 @@ AtEOXact_RelationCache(bool isCommit)
 	 */
 	if (eoxact_list_overflowed || DistributedTransactionContext == DTX_CONTEXT_QE_READER)
 	{
+		List	   *nailed_rebuild = NIL;
+		ListCell   *lc;
+
 		hash_seq_init(&status, RelationIdCache);
 		while ((idhentry = (RelIdCacheEnt *) hash_seq_search(&status)) != NULL)
 		{
-			AtEOXact_cleanup(idhentry->reldesc, isCommit);
+			Relation	rel = idhentry->reldesc;
+
+			/*
+			 * QE readers/entry-db-singletons force-clear relcache entries at
+			 * end of xact (MPP-3338). Rebuilding a nailed relation may do
+			 * catalog access, which can insert into RelationIdCache and split
+			 * the hashtable while this seq scan is in progress.  That can
+			 * corrupt the scan and lead to a double-destroy/crash.  Deleting
+			 * the current non-nailed entry is safe, so defer only nailed
+			 * rebuilds until after the scan.
+			 */
+			if ((DistributedTransactionContext == DTX_CONTEXT_QE_ENTRY_DB_SINGLETON ||
+				 DistributedTransactionContext == DTX_CONTEXT_QE_READER) &&
+				rel->rd_isnailed)
+				nailed_rebuild = lappend(nailed_rebuild, rel);
+			else
+				AtEOXact_cleanup(rel, isCommit);
 		}
+
+		foreach(lc, nailed_rebuild)
+			AtEOXact_cleanup((Relation) lfirst(lc), isCommit);
+		list_free(nailed_rebuild);
 	}
 	else
 	{
@@ -2750,6 +2774,56 @@ AtEOXact_cleanup(Relation relation, bool isCommit)
 	if (DistributedTransactionContext == DTX_CONTEXT_QE_ENTRY_DB_SINGLETON ||
 		DistributedTransactionContext == DTX_CONTEXT_QE_READER)
 	{
+#ifdef FAULT_INJECTOR
+		/*
+		 * Simulate catalog lookups during nailed relation rebuild on a QE
+		 * reader/entry-db-singleton.  Inserting entries into RelationIdCache
+		 * triggers dynahash bucket splits; if AtEOXact_cleanup() is called
+		 * inside an active hash_seq_search(), the split corrupts the scan
+		 * and reproduces the real double-cleanup SIGSEGV.
+		 */
+		if (relation->rd_isnailed &&
+			SIMPLE_FAULT_INJECTOR("relcache_eoxact_nailed_cleanup") == FaultInjectorTypeSkip)
+		{
+			Relation	pg_class_rel = RelationIdGetRelation(RelationRelationId);
+
+			if (RelationIsValid(pg_class_rel))
+			{
+				HeapScanDesc scan;
+				HeapTuple	tup;
+				int			inserted = 0;
+
+				scan = heap_beginscan_catalog(pg_class_rel, 0, NULL);
+				while ((tup = heap_getnext(scan, ForwardScanDirection)) != NULL &&
+					   inserted < 128)
+				{
+					Form_pg_class classForm = (Form_pg_class) GETSTRUCT(tup);
+					Oid			relid = HeapTupleGetOid(tup);
+					Relation	extra_rel;
+
+					if (relid == RelationRelationId ||
+						classForm->relkind == RELKIND_VIEW ||
+						classForm->relkind == RELKIND_COMPOSITE_TYPE ||
+						classForm->relkind == RELKIND_FOREIGN_TABLE)
+						continue;
+
+					extra_rel = RelationIdGetRelation(relid);
+					if (RelationIsValid(extra_rel))
+					{
+						/*
+						 * Keep refcnt == 0 in RelationIdCache without destroying
+						 * the entry so RelationIdCache grows and splits.
+						 */
+						RelationDecrementReferenceCount(extra_rel);
+						inserted++;
+					}
+				}
+				heap_endscan(scan);
+				RelationClose(pg_class_rel);
+			}
+		}
+#endif
+
 		RelationClearRelation(relation, relation->rd_isnailed ? true : false);
 		return;
 	}
