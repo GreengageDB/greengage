@@ -15,10 +15,11 @@
  * of the referenced shared objects while the owning session is alive.
  *
  * The owner identity in each edge is (pgprocno, pid).  ProcKill() zeroes
- * the PGPROC's pid on clean exit; after an unclean kill the pid is stale
- * until the slot is reused, so liveness also checks the OS process.  An
- * edge whose owner is dead is ignored, and the next publisher removes it:
- * unlike on-disk rows, nothing outlives the owning session for long.
+ * the PGPROC's pid at exit.  A backend that dies without running it keeps
+ * its pid only until the postmaster's crash recovery rebuilds shared
+ * memory, the registry included.  An edge whose owner is dead is ignored,
+ * and the next publisher removes it: unlike on-disk rows, nothing
+ * outlives the owning session for long.
  *
  * Entries are keyed by the whole edge, with no payload.  Mutations hold
  * TempcatDependencyLock exclusively, consults hold it shared.
@@ -45,9 +46,6 @@
  *-------------------------------------------------------------------------
  */
 #include "postgres.h"
-
-#include <signal.h>
-#include <unistd.h>
 
 #include "access/multixact.h"
 #include "access/tempcat.h"
@@ -390,11 +388,6 @@ tempcat_owner_is_me(int pgprocno, int pid)
 			pid == MyProc->pid);
 }
 
-/*
- * ProcKill() zeroes the PGPROC's pid on clean exits; the OS check covers
- * an unclean kill whose PGPROC slot has not been reused yet (a recycled
- * pid is caught by the pid-to-slot comparison).
- */
 static bool
 tempcat_owner_is_alive(int pgprocno, int pid)
 {
@@ -404,15 +397,7 @@ tempcat_owner_is_alive(int pgprocno, int pid)
 		return false;
 	proc = &ProcGlobal->allProcs[pgprocno];
 
-	if (proc->pid == 0 || proc->pid != pid)
-		return false;
-
-#ifdef HAVE_KILL
-	if (kill(pid, 0) != 0 && errno == ESRCH)
-		return false;
-#endif
-
-	return true;
+	return proc->pid != 0 && proc->pid == pid;
 }
 
 /*
