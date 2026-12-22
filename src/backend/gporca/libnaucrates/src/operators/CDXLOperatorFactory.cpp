@@ -2343,8 +2343,8 @@ CDXLOperatorFactory::MakeMdIdFromStr(CDXLMemoryManager *dxl_memory_manager,
 		default:
 			// the mdid type token comes from the document
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::XmlstrToken(target_attr),
-					   "unrecognized mdid type");
+					   CDXLTokens::GetDXLTokenStr(target_attr)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	remaining_tokens->Release();
@@ -3675,8 +3675,8 @@ CDXLOperatorFactory::Sysid(CDXLMemoryManager *dxl_memory_manager,
 	if (2 != sys_id_components.countTokens())
 	{
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::XmlstrToken(target_elem),
-				   "invalid system id format, expected <type>.<name>");
+				   CDXLTokens::GetDXLTokenStr(target_attr)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	XMLCh *sys_id_comp = sys_id_components.nextToken();
@@ -3751,8 +3751,10 @@ CDXLOperatorFactory::MakeWindowRef(CDXLMemoryManager *dxl_memory_manager,
 	if (EdxlwinstageSentinel == dxl_win_stage)
 	{
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::XmlstrToken(EdxltokenWindowrefStrategy),
-				   "invalid window frame strategy");
+				   CDXLTokens::GetDXLTokenStr(EdxltokenWindowrefStrategy)
+					   ->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(EdxltokenScalarWindowref)
+					   ->GetBuffer());
 	}
 
 	return GPOS_NEW(mp) CDXLScalarWindowRef(

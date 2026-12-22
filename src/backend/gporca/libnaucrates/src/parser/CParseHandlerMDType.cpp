@@ -334,7 +334,7 @@ CParseHandlerMDType::EndElement(const XMLCh *const,	 // element_uri,
 		{
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
 					   CDXLTokens::XmlstrToken(EdxltokenMdid),
-					   "invalid type id");
+					   GPOS_WSZ_LIT("invalid type id"));
 		}
 
 		const CMDIdGPDB *pmdidGPDB = CMDIdGPDB::CastMdid(m_mdid);

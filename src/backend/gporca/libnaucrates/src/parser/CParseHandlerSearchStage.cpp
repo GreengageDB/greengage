@@ -162,7 +162,7 @@ CParseHandlerSearchStage::EndElement(const XMLCh *const,  // element_uri,
 		{
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
 					   CDXLTokens::XmlstrToken(EdxltokenSearchStage),
-					   "duplicate xform id in search stage");
+					   GPOS_WSZ_LIT("duplicate xform id in search stage"));
 		}
 	}
 

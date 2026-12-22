@@ -255,7 +255,7 @@ CParseHandlerMetadata::GetSrcSysIdArray(const Attributes &attrs,
 		{
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
 					   CDXLTokens::XmlstrToken(dxl_token_element),
-					   "invalid system id format, expected <type>.<name>");
+					   GPOS_WSZ_LIT("invalid system id format, expected <type>.<name>"));
 		}
 
 		XMLCh *xml_str_type = xml_str_sys_id_tokenizer.nextToken();
