@@ -75,8 +75,9 @@ CParseHandlerColStats::StartElement(const XMLCh *const element_uri,
 		if (IMDId::EmdidColStats != mdid->MdidType())
 		{
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::XmlstrToken(EdxltokenMdid),
-					   GPOS_WSZ_LIT("invalid column stats id"));
+					   CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(EdxltokenColumnStats)
+					   ->GetBuffer());
 		}
 		m_mdid = CMDIdColStats::CastMdid(mdid);
 

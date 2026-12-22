@@ -84,8 +84,9 @@ CParseHandlerRelStats::StartElement(const XMLCh *const,	 // element_uri,
 	if (IMDId::EmdidRelStats != mdid->MdidType())
 	{
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::XmlstrToken(EdxltokenMdid),
-				   GPOS_WSZ_LIT("invalid relation stats id"));
+				   CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(EdxltokenRelationStats)
+					   ->GetBuffer());
 	}
 
 	// parse rows

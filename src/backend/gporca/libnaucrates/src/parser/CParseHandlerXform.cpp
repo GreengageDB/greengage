@@ -89,8 +89,8 @@ CParseHandlerXform::StartElement(const XMLCh *const,  // element_uri,
 		GPOS_DELETE(str_xform_name);
 		GPOS_DELETE_ARRAY(char_str_xform_name);
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::XmlstrToken(EdxltokenName),
-				   GPOS_WSZ_LIT("unknown xform name"));
+				   CDXLTokens::GetDXLTokenStr(EdxltokenName)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(EdxltokenXform)->GetBuffer());
 	}
 
 	GPOS_DELETE(str_xform_name);
