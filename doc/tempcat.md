@@ -52,3 +52,28 @@ relations.  A rework of partition template storage is planned upstream.
 table lands in segfile 1 instead of the reserved segfile 0, so
 `gp_toolkit.__gp_aoseg` reports a different `segno`. Truncation,
 vacuum and compaction are unaffected.
+
+## Session termination
+
+A backend withdraws its dependency edges, OID reservations and frozen-xid
+floor from the shared registry when it exits, and drops its temporary tables
+through the regular temporary-schema cleanup; `pg_terminate_backend` takes
+the same path. The segment backends of the session do the same as they exit.
+
+**Coordinator backend crash.** The coordinator restarts in recovery and
+rebuilds shared memory, so its registry starts empty; the other sessions
+lose their temporary tables as they do with the setting off. The segment
+backends of the crashed session drop their copies of its tables on exit.
+Left on the coordinator are the session's `pg_temp_N` schema rows and the
+local files of its tables: the files are removed at the next start of the
+node, the schema rows stay, as after any session crash.
+
+**Loss of a segment backend.** A session does not keep temporary tables
+that a segment has lost: the gang-disconnect reset drops them all (warning
+`Any temporary tables for this session have been dropped because the gang
+was disconnected`) together with their registry entries, whether the
+segment restarted after a crash or FTS failed over to its mirror. The
+session continues with an empty catalog. The registry of that segment
+holds nothing for the dropped tables and is filled again by the temporary
+DDL dispatched to it afterwards; OID allocation is not affected, as it
+happens on the coordinator.
