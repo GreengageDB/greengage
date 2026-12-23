@@ -2563,8 +2563,8 @@ CDXLOperatorFactory::GetDatumVal(CDXLMemoryManager *dxl_memory_manager,
 	if (nullptr == mdid || IMDId::EmdidGeneral != mdid->MdidType())
 	{
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::XmlstrToken(EdxltokenTypeId),
-				   CDXLTokens::XmlstrToken(target_elem));
+				   CDXLTokens::GetDXLTokenStr(EdxltokenTypeId)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	GPOS_ASSERT(IMDId::EmdidGeneral == mdid->MdidType());
@@ -2813,8 +2813,10 @@ CDXLOperatorFactory::GetDatumGeneric(CDXLMemoryManager *dxl_memory_manager,
 		{
 			// unable to decode value. probably not Base64 encoded.
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::XmlstrToken(EdxltokenValue),
-					   CDXLTokens::GetDXLTokenStr(target_elem));
+					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)
+						   ->GetBuffer(),
+						   CDXLTokens::GetDXLTokenStr(target_elem)
+						   ->GetBuffer());
 		}
 	}
 
@@ -2879,8 +2881,10 @@ CDXLOperatorFactory::Value(CDXLMemoryManager *dxl_memory_manager,
 	{
 		// unable to decode value. probably not Base64 encoded.
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::XmlstrToken(EdxltokenValue),
-				   CDXLTokens::GetDXLTokenStr(target_elem));
+				   CDXLTokens::GetDXLTokenStr(EdxltokenValue)
+						   ->GetBuffer(),
+						   CDXLTokens::GetDXLTokenStr(target_elem)
+						   ->GetBuffer());
 	}
 
 	return ExtractConvertAttrValueToLint(dxl_memory_manager, attrs,
@@ -2936,8 +2940,10 @@ CDXLOperatorFactory::GetDatumStatsDoubleMappable(
 		{
 			// unable to decode value. probably not Base64 encoded.
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::XmlstrToken(EdxltokenValue),
-					   CDXLTokens::GetDXLTokenStr(target_elem));
+					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)
+						   ->GetBuffer(),
+						   CDXLTokens::GetDXLTokenStr(target_elem)
+						   ->GetBuffer());
 		}
 
 		value = ExtractConvertAttrValueToDouble(

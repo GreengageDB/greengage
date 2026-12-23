@@ -155,7 +155,8 @@ CParseHandlerSearchStage::EndElement(const XMLCh *const,  // element_uri,
 		if (nullptr == xform_set_parse_handler)
 		{
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
-					   CDXLTokens::XmlstrToken(EdxltokenSearchStage));
+					   CDXLTokens::GetDXLTokenStr(EdxltokenSearchStage)
+					   ->GetBuffer());
 		}
 
 		if (m_xforms->ExchangeSet(xform_set_parse_handler->GetXform()->Exfid()))
