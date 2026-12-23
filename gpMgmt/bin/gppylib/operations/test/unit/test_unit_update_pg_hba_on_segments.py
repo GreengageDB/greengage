@@ -7,7 +7,8 @@ import os
 
 from gppylib.commands.base import REMOTE
 from gppylib.gparray import Segment, GpArray
-from gppylib.operations.update_pg_hba_on_segments import update_pg_hba_on_segments, create_entries
+from gppylib.operations.update_pg_hba_on_segments import (
+    update_pg_hba_on_segments, update_pg_hba_on_segments_for_standby, create_entries)
 from gppylib.test.unit.gp_unittest import GpTestCase, run_tests
 
 
@@ -31,9 +32,11 @@ class UpdatePgHBAConfTests(GpTestCase):
         self.gparray = _setup_gparray()
         self.apply_patches([
             patch('gppylib.operations.update_pg_hba_on_segments.logger', return_value=Mock(spec=['log', 'info', 'debug', 'error', 'warning'])),
-            patch('gppylib.commands.unix.getUserName', return_value="gpadmin")
+            patch('gppylib.commands.unix.getUserName', return_value="gpadmin"),
+            patch('gppylib.operations.update_pg_hba_on_segments.pg.kill_existing_walsenders_on_primary')
         ])
         self.logger = self.get_mock_from_apply_patch('logger')
+        self.kill_walsenders = self.get_mock_from_apply_patch('kill_existing_walsenders_on_primary')
 
         self.entries_block = """
 host replication gpadmin samehost trust
@@ -140,6 +143,8 @@ host replication gpadmin {ip_primary2}/32 trust"""
         self.assertEqual(len(result_cmds), 1)
         self.assertEqual(result_batch_size, expected_batch_size)
         self.assertEqual(result_cmds[0].cmdStr, expected_string)
+        self.logger.warning.assert_not_called()
+        self.kill_walsenders.assert_called_once_with([('sdw2', 40001)])
 
     @patch('gppylib.operations.update_pg_hba_on_segments.update_on_segments')
     @patch('gppylib.operations.update_pg_hba_on_segments.create_entries')
@@ -175,3 +180,107 @@ host replication gpadmin {ip_primary2}/32 trust"""
         self.assertEqual(len(result_cmds), 1)
         self.assertEqual(result_batch_size, expected_batch_size)
         self.assertEqual(result_cmds[0].cmdStr, expected_string)
+
+    @patch('gppylib.operations.update_pg_hba_on_segments.update_on_segments')
+    @patch('gppylib.operations.update_pg_hba_on_segments.create_entries')
+    def test_empty_contents_to_update_list(self, mock_entries, mock_update):
+        os.environ["GPHOME"] = "/usr/local/gpdb"
+        update_pg_hba_on_segments(self.gparray, False, 16, contents_to_update=[])
+
+        self.assertEqual(mock_entries.call_count, 0)
+        self.assertEqual(mock_update.call_count, 0)
+        self.assertEqual(self.kill_walsenders.call_count, 0)
+        self.logger.info.assert_any_call("None of the reachable segments require update to pg_hba.conf")
+
+    @patch('gppylib.operations.update_pg_hba_on_segments.update_on_segments')
+    @patch('gppylib.operations.update_pg_hba_on_segments.create_entries')
+    def test_empty_contents_to_update_dict(self, mock_entries, mock_update):
+        os.environ["GPHOME"] = "/usr/local/gpdb"
+        update_pg_hba_on_segments(self.gparray, False, 16, contents_to_update={})
+
+        self.assertEqual(mock_entries.call_count, 0)
+        self.assertEqual(mock_update.call_count, 0)
+        self.assertEqual(self.kill_walsenders.call_count, 0)
+        self.logger.info.assert_any_call("None of the reachable segments require update to pg_hba.conf")
+
+    @patch('gppylib.operations.update_pg_hba_on_segments.update_on_segments')
+    @patch('gppylib.operations.update_pg_hba_on_segments.create_standby_pg_hba_entries',
+           return_value=['entry0'])
+    def test_update_pg_hba_on_segments_for_standby_with_mirrors(self, mock_entries, mock_update):
+        os.environ["GPHOME"] = "/usr/local/gpdb"
+        update_pg_hba_on_segments_for_standby(self.gparray, 'sdw3', False, 16)
+
+        self.assertEqual(mock_update.call_count, 1)
+        result_cmds, result_batch_size = mock_update.call_args[0]
+        self.assertEqual(result_batch_size, 16)
+        self.assertEqual(
+            [(cmd.remoteHost, cmd.cmdStr) for cmd in result_cmds],
+            [
+                ('sdw1', "$GPHOME/sbin/seg_update_pg_hba.py --data-dir /data/primary0 --entries 'entry0'"),
+                ('sdw2', "$GPHOME/sbin/seg_update_pg_hba.py --data-dir /data/mirror0 --entries 'entry0'"),
+                ('sdw2', "$GPHOME/sbin/seg_update_pg_hba.py --data-dir /data/primary1 --entries 'entry0'"),
+                ('sdw1', "$GPHOME/sbin/seg_update_pg_hba.py --data-dir /data/mirror1 --entries 'entry0'"),
+            ]
+        )
+        self.logger.warning.assert_not_called()
+
+    @patch('gppylib.operations.update_pg_hba_on_segments.update_on_segments')
+    @patch('gppylib.operations.update_pg_hba_on_segments.create_standby_pg_hba_entries',
+           return_value=['entry0'])
+    def test_update_pg_hba_on_segments_for_standby_without_mirrors(self, mock_entries, mock_update):
+        for pair in self.gparray.getSegmentList():
+            pair.mirrorDB = None
+        os.environ["GPHOME"] = "/usr/local/gpdb"
+        update_pg_hba_on_segments_for_standby(self.gparray, 'sdw3', False, 16)
+
+        self.assertEqual(mock_update.call_count, 1)
+        result_cmds, result_batch_size = mock_update.call_args[0]
+        self.assertEqual(result_batch_size, 16)
+        self.assertEqual(
+            [(cmd.remoteHost, cmd.cmdStr) for cmd in result_cmds],
+            [
+                ('sdw1', "$GPHOME/sbin/seg_update_pg_hba.py --data-dir /data/primary0 --entries 'entry0'"),
+                ('sdw2', "$GPHOME/sbin/seg_update_pg_hba.py --data-dir /data/primary1 --entries 'entry0'"),
+            ]
+        )
+        self.logger.warning.assert_not_called()
+
+    @patch('gppylib.operations.update_pg_hba_on_segments.update_on_segments')
+    @patch('gppylib.operations.update_pg_hba_on_segments.create_standby_pg_hba_entries',
+           return_value=['entry0'])
+    def test_update_pg_hba_on_segments_for_standby_unreachable_primary_without_mirrors(self, mock_entries, mock_update):
+        pair0, pair1 = self.gparray.getSegmentList()
+        pair0.mirrorDB = None
+        pair1.mirrorDB = None
+        pair0.primaryDB.unreachable = True
+        os.environ["GPHOME"] = "/usr/local/gpdb"
+        update_pg_hba_on_segments_for_standby(self.gparray, 'sdw3', False, 16)
+
+        self.assertEqual(mock_update.call_count, 1)
+        result_cmds, _ = mock_update.call_args[0]
+        self.assertEqual(
+            [(cmd.remoteHost, cmd.cmdStr) for cmd in result_cmds],
+            [('sdw2', "$GPHOME/sbin/seg_update_pg_hba.py --data-dir /data/primary1 --entries 'entry0'")]
+        )
+        self.assertEqual(self.logger.warning.call_count, 1)
+        self.logger.warning.assert_called_once_with(
+            "Not updating pg_hba.conf for primary segments on unreachable hosts: sdw1."
+            "You can manually update pg_hba.conf once you make the hosts reachable."
+        )
+
+    @patch('gppylib.operations.update_pg_hba_on_segments.update_on_segments')
+    @patch('gppylib.operations.update_pg_hba_on_segments.create_standby_pg_hba_entries',
+           return_value=['entry0'])
+    def test_update_pg_hba_on_segments_for_standby_unreachable_mirror(self, mock_entries, mock_update):
+        pair0, pair1 = self.gparray.getSegmentList()
+        pair0.mirrorDB.unreachable = True
+        os.environ["GPHOME"] = "/usr/local/gpdb"
+        update_pg_hba_on_segments_for_standby(self.gparray, 'sdw3', False, 16)
+
+        self.assertEqual(mock_update.call_count, 1)
+        result_cmds, _ = mock_update.call_args[0]
+        self.assertEqual(len(result_cmds), 3)
+        self.logger.warning.assert_called_once_with(
+            "Not updating pg_hba.conf for mirror segments on unreachable hosts: sdw2."
+            "You can manually update pg_hba.conf once you make the hosts reachable."
+        )
