@@ -53,8 +53,13 @@ class InitStandbyTestCase(unittest.TestCase):
             m.getSegmentContentId.return_value = (i % 3) + 1
             m.getSegmentDataDirectory.return_value = '/tmp/d%d' % i
             m.primaryDB.unreachable = False
+            m.primaryDB.getSegmentHostName.return_value = 'sdw%d' % i
+            m.mirrorDB.unreachable = False
+            m.mirrorDB.getSegmentHostName.return_value = 'sdw%d' % i
             mock_segs.append(m)
         gparray = Mock()
         gparray.getSegmentList = Mock()
         gparray.getSegmentList.return_value = mock_segs
         update_pg_hba_on_segments_for_standby(gparray, 'standby_host', False, batch_size)
+        self.assertEqual(m4.call_count, 1)
+        self.assertEqual(len(m4.call_args[0][0]), 12)

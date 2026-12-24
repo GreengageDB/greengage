@@ -84,18 +84,19 @@ def update_pg_hba_on_segments_for_standby(gpArray, standby_host, hba_hostnames,
     for segmentPair in gpArray.getSegmentList():
         # We cannot update the pg_hba.conf which uses ssh for hosts that are unreachable.
         primary_hostname = segmentPair.primaryDB.getSegmentHostName()
-        mirror_hostname = segmentPair.mirrorDB.getSegmentHostName()
         if segmentPair.primaryDB.unreachable:
             unreachable_seg_primary_hosts.append(primary_hostname)
         else:
             update_cmds.append(SegUpdateHba(standby_pg_hba_entries, segmentPair.primaryDB.datadir,
                                             remoteHost=primary_hostname))
 
-        if segmentPair.mirrorDB.unreachable:
-            unreachable_seg_mirror_hosts.append(mirror_hostname)
-        else:
-            update_cmds.append(SegUpdateHba(standby_pg_hba_entries, segmentPair.mirrorDB.datadir,
-                                            remoteHost=mirror_hostname))
+        if segmentPair.mirrorDB:
+            mirror_hostname = segmentPair.mirrorDB.getSegmentHostName()
+            if segmentPair.mirrorDB.unreachable:
+                unreachable_seg_mirror_hosts.append(mirror_hostname)
+            else:
+                update_cmds.append(SegUpdateHba(standby_pg_hba_entries, segmentPair.mirrorDB.datadir,
+                                                remoteHost=mirror_hostname))
 
     if unreachable_seg_primary_hosts:
         logger.warning("Not updating pg_hba.conf for primary segments on unreachable hosts: %s."
@@ -125,11 +126,14 @@ def update_pg_hba_on_segments(gpArray, hba_hostnames, batch_size,
 
     for segmentPair in gpArray.getSegmentList():
 
-        if contents_to_update and not segmentPair.primaryDB.getSegmentContentId() in contents_to_update:
+        if contents_to_update is not None and segmentPair.primaryDB.getSegmentContentId() not in contents_to_update:
+            continue
+
+        if not segmentPair.mirrorDB:
             continue
 
         # We cannot update the pg_hba.conf which uses ssh for hosts that are unreachable.
-        if segmentPair.primaryDB.unreachable or not segmentPair.mirrorDB or segmentPair.mirrorDB.unreachable:
+        if segmentPair.primaryDB.unreachable or segmentPair.mirrorDB.unreachable:
             unreachable_seg_hosts.append(segmentPair.primaryDB.getSegmentHostName())
             continue
 
