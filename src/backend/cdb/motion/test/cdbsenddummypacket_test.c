@@ -649,6 +649,28 @@ test_deserialize_resgroup_valid(void **state)
 	assert_int_equal(reported_elevel, 0);
 }
 
+/* a buffer ending exactly after the cpuset lacks the trailing group id */
+static void
+test_deserialize_resgroup_missing_trailing(void **state)
+{
+	ResGroupCaps caps;
+	Oid			groupId = 0;
+	char		buf[128];
+	int			len = 7 * (int) sizeof(int32) + 4;
+	unsigned int cpuset_len = 4;
+	unsigned int n = htonl(cpuset_len);
+
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + 6 * sizeof(int32), &n, sizeof(n));
+
+	EXPECT_ERROR_START
+	DeserializeResGroupInfo(&caps, &groupId, buf, len);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_PROTOCOL_VIOLATION);
+}
+
 /*
  * Test if IPv6 is supported.
  *
@@ -701,6 +723,7 @@ main(int argc, char* argv[])
 			unit_test(test_ic_proxy_ibuf_valid_packet),
 			unit_test(test_deserialize_resgroup_short_cpuset),
 			unit_test(test_deserialize_resgroup_valid),
+			unit_test(test_deserialize_resgroup_missing_trailing),
 		};
 
 		if (run_tests(guard_tests) != 0)
