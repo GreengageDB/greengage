@@ -1101,19 +1101,24 @@ gp_hyperloglog_in(PG_FUNCTION_ARGS)
 	result = palloc(VARHDRSZ + resultlen);
 	res = pg_b64_decode(data, datalen, VARDATA(result));
 
+	if (res < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("invalid base64 sequence")));
+
 	/* Make this FATAL 'cause we've trodden on memory ... */
 	if (res > resultlen)
 		elog(FATAL, "overflow - decode estimate too small");
 
 	SET_VARSIZE(result, VARHDRSZ + res);
 
-	if (res < (int) sizeof(GpHLLData))
+	if (VARSIZE_ANY(result) < (int) sizeof(GpHLLData))
 		ereport(ERROR,
 				(errcode(ERRCODE_DATA_CORRUPTED),
 				 errmsg("hyperloglog counter is shorter than its header (%d bytes)",
 						res)));
 
-	hloglog = (GpHLLCounter) VARDATA(result);
+	hloglog = (GpHLLCounter) result;
 	b = hloglog->b < 0 ? -hloglog->b : hloglog->b;
 
 	if (hloglog->binbits <= MIN_BINBITS || hloglog->binbits >= MAX_BINBITS)
@@ -1127,31 +1132,39 @@ gp_hyperloglog_in(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_DATA_CORRUPTED),
 				 errmsg("hyperloglog index bits %d are out of range", b)));
 
-	switch (hloglog->format)
+	/* negative b means pglz-compressed data, validated by the decompressor */
+	if (hloglog->b > 0)
 	{
-		case PACKED:
-		case PACKED_UNPACKED:
-			if (res < (int) (sizeof(GpHLLData) +
-							 (int) ceil(POW2(b) * hloglog->binbits / 8.0)))
+		switch (hloglog->format)
+		{
+			case PACKED:
+			case PACKED_UNPACKED:
+				if (VARSIZE_ANY(result) < (int) (sizeof(GpHLLData) +
+												 (int) ceil(POW2(b) * hloglog->binbits / 8.0)))
+					ereport(ERROR,
+							(errcode(ERRCODE_DATA_CORRUPTED),
+							 errmsg("hyperloglog counter is shorter than its %d dense bins require",
+									1 << b)));
+				break;
+			case UNPACKED:
+			case UNPACKED_UNPACKED:
+				if (VARSIZE_ANY(result) < (int) (sizeof(GpHLLData) + POW2(b)))
+					ereport(ERROR,
+							(errcode(ERRCODE_DATA_CORRUPTED),
+							 errmsg("hyperloglog counter is shorter than its %d bins require",
+									1 << b)));
+				break;
+			default:
 				ereport(ERROR,
 						(errcode(ERRCODE_DATA_CORRUPTED),
-						 errmsg("hyperloglog counter is shorter than its %d dense bins require",
-								1 << b)));
-			break;
-		case UNPACKED:
-		case UNPACKED_UNPACKED:
-			if (res < (int) (sizeof(GpHLLData) + POW2(b)))
-				ereport(ERROR,
-						(errcode(ERRCODE_DATA_CORRUPTED),
-						 errmsg("hyperloglog counter is shorter than its %d bins require",
-								1 << b)));
-			break;
-		default:
-			ereport(ERROR,
-					(errcode(ERRCODE_DATA_CORRUPTED),
-					 errmsg("hyperloglog format %d is unknown",
-							hloglog->format)));
+						 errmsg("hyperloglog format %d is unknown",
+								hloglog->format)));
+		}
 	}
+	else if (VARSIZE_ANY(result) <= (int) sizeof(GpHLLData))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_CORRUPTED),
+				 errmsg("hyperloglog compressed counter has no data")));
 
 	PG_RETURN_BYTEA_P(result);
 }
