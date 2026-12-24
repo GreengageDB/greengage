@@ -5,6 +5,12 @@
 #include "cmockery.h"
 
 #include "../../motion/ic_udpifc.c"
+/* for readPacket(); its object is excluded from the link (EXCL_OBJS) */
+#include "../../motion/ic_tcp.c"
+#include "../../motion/ic_proxy_iobuf.h"
+#include "../../motion/ic_proxy_pkt_cache.h"
+#include "../../motion/ic_proxy_packet.h"
+#include "utils/resgroup.h"
 
 bool break_loop = false;
 
@@ -29,12 +35,35 @@ bool __wrap_errstart(int elevel, const char *domain);
  * WRAPPERS
  */
 
-int __wrap_errcode(int sqlerrcode)  {return 0;}
+/* Error capture for the guard tests: record ereport(ERROR) fields and
+ * turn the ERROR into a PG_RE_THROW() the tests catch with PG_TRY.
+ * LOG and below stays silent. */
+static int	reported_elevel = 0;
+static int	reported_sqlerrcode = 0;
+static char reported_errmsg[256];
+
+int __wrap_errcode(int sqlerrcode)  { reported_sqlerrcode = sqlerrcode; return 0;}
 int __wrap_errdetail(const char *fmt,...) { return 0; }
-int __wrap_errmsg(const char *fmt,...) { return 0; }
+int __wrap_errmsg(const char *fmt,...)
+{
+	snprintf(reported_errmsg, sizeof(reported_errmsg), "%s", fmt);
+	return 0;
+}
 void __wrap_elog_start(const char *filename, int lineno, const char *funcname) {}
-void __wrap_errfinish(int dummy __attribute__((unused)),...) {}
-bool __wrap_errstart(int elevel, const char *domain){ return false;}
+void __wrap_errfinish(int dummy __attribute__((unused)),...)
+{
+	if (reported_elevel >= ERROR)
+		PG_RE_THROW();
+}
+bool __wrap_errstart(int elevel, const char *domain)
+{
+	if (elevel >= ERROR)
+	{
+		reported_elevel = elevel;
+		return true;
+	}
+	return false;
+}
 
 void
 __wrap_write_log(const char *fmt,...)
@@ -341,6 +370,308 @@ test_send_dummy_packet_ipv6_to_wildcard(void **state)
 
 
 /*
+ * Guard tests for the receive-path length checks: RecvTupleChunk's
+ * tcSize-vs-msgSize check (all transports) and readPacket's
+ * msgSize-vs-Gp_max_packet_size check.
+ */
+
+static MemoryContext exception_cxt;
+
+static ChunkTransportState test_ts;
+static SliceTable test_slice_table;
+
+#define EXPECT_ERROR_START \
+	MemoryContextSwitchTo(exception_cxt); \
+	reported_elevel = 0; \
+	reported_sqlerrcode = 0; \
+	reported_errmsg[0] = '\0'; \
+	PG_TRY(); \
+	{
+
+#define EXPECT_ERROR_END \
+	} \
+	PG_CATCH(); \
+	{ \
+		MemoryContextSwitchTo(exception_cxt); \
+		FlushErrorState(); \
+	} \
+	PG_END_TRY();
+
+/* one message whose only chunk claims more bytes than the message holds */
+static void
+test_recv_tuple_chunk_oversized_tcsize(void **state)
+{
+	MotionConn	conn;
+	uint8		buf[128];
+	uint16		chunk_size = 100;
+
+	memset(&conn, 0, sizeof(conn));
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + sizeof(icpkthdr), &chunk_size, sizeof(uint16));
+
+	Gp_interconnect_type = INTERCONNECT_TYPE_UDPIFC;
+	Gp_max_packet_size = 16384;
+
+	conn.pBuff = buf;
+	conn.msgPos = buf;
+	conn.msgSize = sizeof(icpkthdr) + 8;
+
+	EXPECT_ERROR_START
+	(void) RecvTupleChunk(&conn, &test_ts);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_GP_INTERCONNECTION_ERROR);
+	assert_string_equal(reported_errmsg, "interconnect error parsing message");
+}
+
+/* the same message with an in-range chunk size passes the guard */
+static void
+test_recv_tuple_chunk_valid_tcsize(void **state)
+{
+	MotionConn	conn;
+	uint8		buf[128];
+	uint16		chunk_size = 0;		/* header only, no payload */
+	TupleChunkListItem item = NULL;
+
+	memset(&conn, 0, sizeof(conn));
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + sizeof(icpkthdr), &chunk_size, sizeof(uint16));
+
+	Gp_interconnect_type = INTERCONNECT_TYPE_UDPIFC;
+	Gp_max_packet_size = 16384;
+
+	conn.pBuff = buf;
+	conn.msgPos = buf;
+	conn.msgSize = sizeof(icpkthdr) + TUPLE_CHUNK_HEADER_SIZE;
+
+	EXPECT_ERROR_START
+	item = RecvTupleChunk(&conn, &test_ts);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, 0);
+	assert_true(item != NULL);
+}
+
+/* feed readPacket a header claiming more than Gp_max_packet_size */
+static void
+test_read_packet_oversized_msgsize(void **state)
+{
+	MotionConn	conn;
+	int			fds[2];
+	uint8		header[PACKET_HEADER_SIZE];
+	uint32		claimed = 0x7FFFFFFF;
+
+	memcpy(header, &claimed, sizeof(uint32));
+
+	memset(&conn, 0, sizeof(conn));
+	Gp_interconnect_type = INTERCONNECT_TYPE_TCP;
+	Gp_max_packet_size = 16384;
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+		fail();
+	(void) write(fds[1], header, sizeof(header));
+	shutdown(fds[1], SHUT_WR);
+	close(fds[1]);
+
+	conn.sockfd = fds[0];
+	conn.pBuff = palloc(Gp_max_packet_size);
+	conn.msgPos = conn.pBuff;
+	conn.recvBytes = 0;
+
+	EXPECT_ERROR_START
+	readPacket(&conn, &test_ts);
+	EXPECT_ERROR_END
+
+	close(fds[0]);
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_GP_INTERCONNECTION_ERROR);
+	assert_string_equal(reported_errmsg, "interconnect error parsing message");
+}
+
+/* an in-range msgSize passes the guard and the packet is consumed */
+static void
+test_read_packet_valid_msgsize(void **state)
+{
+	MotionConn	conn;
+	int			fds[2];
+	uint8		packet[8];
+	uint32		claimed = sizeof(packet);
+
+	memcpy(packet, &claimed, sizeof(uint32));
+
+	memset(&conn, 0, sizeof(conn));
+	Gp_interconnect_type = INTERCONNECT_TYPE_TCP;
+	Gp_max_packet_size = 16384;
+
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+		fail();
+	(void) write(fds[1], packet, sizeof(packet));
+	shutdown(fds[1], SHUT_WR);
+	close(fds[1]);
+
+	conn.sockfd = fds[0];
+	conn.pBuff = palloc(Gp_max_packet_size);
+	conn.msgPos = conn.pBuff;
+	conn.recvBytes = 0;
+
+	EXPECT_ERROR_START
+	readPacket(&conn, &test_ts);
+	EXPECT_ERROR_END
+
+	close(fds[0]);
+
+	assert_int_equal(reported_elevel, 0);
+	assert_int_equal(conn.recvBytes, sizeof(packet));
+}
+
+static void
+test_ibuf_noop_callback(void *opaque, const void *data, uint16 size)
+{
+	(void) opaque;
+	(void) data;
+	(void) size;
+}
+
+static uint16
+test_ibuf_get_packet_size(const void *data)
+{
+	uint16		sz;
+
+	memcpy(&sz, data, sizeof(uint16));
+	return sz;
+}
+
+static ICProxyIBuf test_ibuf;
+static bool test_ibuf_cache_ready = false;
+
+static void
+test_ibuf_reset(void)
+{
+	Gp_max_packet_size = 16384;
+	if (!test_ibuf_cache_ready)
+	{
+		ic_proxy_pkt_cache_init(IC_PROXY_MAX_PKT_SIZE);
+		test_ibuf_cache_ready = true;
+	}
+	memset(&test_ibuf, 0, sizeof(test_ibuf));
+	ic_proxy_ibuf_init(&test_ibuf, sizeof(uint16), test_ibuf_get_packet_size);
+}
+
+static void
+test_ibuf_push(uint8 *data, uint16 size)
+{
+	ic_proxy_ibuf_push(&test_ibuf, (const char *) data, size,
+					   test_ibuf_noop_callback, NULL);
+}
+
+/* wire-claimed packet size is rejected when it exceeds the cache buffer */
+static void
+test_ic_proxy_ibuf_oversized_packet(void **state)
+{
+	uint8		data[16];
+	uint16		claimed = 0xFFFF;
+
+	memset(data, 0, sizeof(data));
+	memcpy(data, &claimed, sizeof(uint16));
+
+	/* first push buffers the incomplete packet, second push re-evaluates it */
+	test_ibuf_reset();
+	EXPECT_ERROR_START
+	test_ibuf_push(data, 12);
+	test_ibuf_push(data, 4);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_GP_INTERCONNECTION_ERROR);
+}
+
+/* an in-range packet completes normally */
+static void
+test_ic_proxy_ibuf_valid_packet(void **state)
+{
+	uint8		data[16];
+	uint16		claimed = 12;
+
+	memset(data, 0, sizeof(data));
+	memcpy(data, &claimed, sizeof(uint16));
+
+	test_ibuf_reset();
+	EXPECT_ERROR_START
+	test_ibuf_push(data, 12);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, 0);
+}
+
+/* cpuset_len exceeding the remaining buffer is rejected */
+static void
+test_deserialize_resgroup_short_cpuset(void **state)
+{
+	ResGroupCaps caps;
+	Oid			groupId = 0;
+	char		buf[128];
+	int			len = 6 * (int) sizeof(int32) + (int) sizeof(int32);
+	unsigned int cpuset_len = 64;
+	unsigned int n = htonl(cpuset_len);
+
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + 6 * sizeof(int32), &n, sizeof(n));
+
+	EXPECT_ERROR_START
+	DeserializeResGroupInfo(&caps, &groupId, buf, len);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_PROTOCOL_VIOLATION);
+}
+
+/* a well-formed buffer deserializes without error */
+static void
+test_deserialize_resgroup_valid(void **state)
+{
+	ResGroupCaps caps;
+	Oid			groupId = 0;
+	char		buf[128];
+	int			len = 6 * (int) sizeof(int32) + (int) sizeof(int32) + 4 +
+	(int) sizeof(int32);
+	unsigned int cpuset_len = 4;
+	unsigned int n = htonl(cpuset_len);
+
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + 6 * sizeof(int32), &n, sizeof(n));
+
+	EXPECT_ERROR_START
+	DeserializeResGroupInfo(&caps, &groupId, buf, len);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, 0);
+}
+
+/* a buffer ending exactly after the cpuset lacks the trailing group id */
+static void
+test_deserialize_resgroup_missing_trailing(void **state)
+{
+	ResGroupCaps caps;
+	Oid			groupId = 0;
+	char		buf[128];
+	int			len = 7 * (int) sizeof(int32) + 4;
+	unsigned int cpuset_len = 4;
+	unsigned int n = htonl(cpuset_len);
+
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + 6 * sizeof(int32), &n, sizeof(n));
+
+	EXPECT_ERROR_START
+	DeserializeResGroupInfo(&caps, &groupId, buf, len);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_PROTOCOL_VIOLATION);
+}
+
+/*
  * Test if IPv6 is supported.
  *
  * Sometimes even if IPv6 socket is successfully created it is not possible
@@ -371,6 +702,33 @@ main(int argc, char* argv[])
 	cmockery_parse_arguments(argc, argv);
 
 	log_min_messages = DEBUG1;
+
+	MemoryContextInit();
+	exception_cxt = AllocSetContextCreate(TopMemoryContext,
+										  "mock error handling context",
+										  ALLOCSET_DEFAULT_MINSIZE,
+										  ALLOCSET_DEFAULT_INITSIZE,
+										  ALLOCSET_DEFAULT_MAXSIZE);
+
+	memset(&test_ts, 0, sizeof(test_ts));
+	test_ts.sliceTable = &test_slice_table;
+
+	{
+		const UnitTest guard_tests[] = {
+			unit_test(test_recv_tuple_chunk_oversized_tcsize),
+			unit_test(test_recv_tuple_chunk_valid_tcsize),
+			unit_test(test_read_packet_oversized_msgsize),
+			unit_test(test_read_packet_valid_msgsize),
+			unit_test(test_ic_proxy_ibuf_oversized_packet),
+			unit_test(test_ic_proxy_ibuf_valid_packet),
+			unit_test(test_deserialize_resgroup_short_cpuset),
+			unit_test(test_deserialize_resgroup_valid),
+			unit_test(test_deserialize_resgroup_missing_trailing),
+		};
+
+		if (run_tests(guard_tests) != 0)
+			return 1;
+	}
 
 	start_receiver();
 
