@@ -1816,7 +1816,7 @@
     <dxl:Plan Id="0" SpaceSize="5">
       <dxl:GatherMotion InputSegments="0,1,2" OutputSegments="-1">
         <dxl:Properties>
-          <dxl:Cost StartupCost="0" TotalCost="868.286653" Rows="1.000000" Width="32"/>
+          <dxl:Cost StartupCost="0" TotalCost="868.285664" Rows="1.000000" Width="32"/>
         </dxl:Properties>
         <dxl:ProjList>
           <dxl:ProjElem ColId="0" Alias="dist_e">
@@ -1848,7 +1848,7 @@
         <dxl:SortingColumnList/>
         <dxl:NestedLoopJoin JoinType="Inner" IndexNestedLoopJoin="true" OuterRefAsParam="true">
           <dxl:Properties>
-            <dxl:Cost StartupCost="0" TotalCost="868.286534" Rows="1.000000" Width="32"/>
+            <dxl:Cost StartupCost="0" TotalCost="868.285545" Rows="1.000000" Width="32"/>
           </dxl:Properties>
           <dxl:ProjList>
             <dxl:ProjElem ColId="0" Alias="dist_e">
@@ -1913,7 +1913,7 @@
           </dxl:TableScan>
           <dxl:Result>
             <dxl:Properties>
-              <dxl:Cost StartupCost="0" TotalCost="437.284739" Rows="1.000000" Width="20"/>
+              <dxl:Cost StartupCost="0" TotalCost="437.283750" Rows="0.010000" Width="20"/>
             </dxl:Properties>
             <dxl:ProjList>
               <dxl:ProjElem ColId="21" Alias="empty_col">
@@ -1936,7 +1936,7 @@
             <dxl:OneTimeFilter/>
             <dxl:DynamicBitmapTableScan SelectorIds="">
               <dxl:Properties>
-                <dxl:Cost StartupCost="0" TotalCost="437.284732" Rows="1.000000" Width="16"/>
+                <dxl:Cost StartupCost="0" TotalCost="437.283750" Rows="0.010000" Width="16"/>
               </dxl:Properties>
               <dxl:ProjList>
                 <dxl:ProjElem ColId="10" Alias="dist_a">
