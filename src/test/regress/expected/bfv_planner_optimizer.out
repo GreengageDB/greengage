@@ -409,13 +409,12 @@ where x.a > random();
  Gather Motion 3:1  (slice1; segments: 3)
    ->  Nested Loop
          Join Filter: true
+         ->  Result
+               Filter: ((generate_series.generate_series)::double precision > random())
+               ->  Function Scan on generate_series
          ->  Seq Scan on t_hashdist
-         ->  Materialize
-               ->  Result
-                     Filter: ((generate_series.generate_series)::double precision > random())
-                     ->  Function Scan on generate_series
  Optimizer: Pivotal Optimizer (GPORCA)
-(9 rows)
+(8 rows)
 
 ---- join qual
 explain (costs off) select * from

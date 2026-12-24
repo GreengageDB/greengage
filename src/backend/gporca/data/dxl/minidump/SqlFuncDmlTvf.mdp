@@ -290,7 +290,7 @@ LIMIT 999
     <dxl:Plan Id="0" SpaceSize="11">
       <dxl:DMLInsert Columns="0,1" ActionCol="9" CtidCol="0" SegmentIdCol="0">
         <dxl:Properties>
-          <dxl:Cost StartupCost="0" TotalCost="882720.643838" Rows="999.000000" Width="8"/>
+          <dxl:Cost StartupCost="0" TotalCost="882692.884490" Rows="1.000000" Width="8"/>
         </dxl:Properties>
         <dxl:DirectDispatchInfo/>
         <dxl:ProjList>
@@ -316,7 +316,7 @@ LIMIT 999
         </dxl:TableDescriptor>
         <dxl:RedistributeMotion InputSegments="1" OutputSegments="0,1,2">
           <dxl:Properties>
-            <dxl:Cost StartupCost="0" TotalCost="882705.034463" Rows="999.000000" Width="12"/>
+            <dxl:Cost StartupCost="0" TotalCost="882692.868865" Rows="1.000000" Width="12"/>
           </dxl:Properties>
           <dxl:ProjList>
             <dxl:ProjElem ColId="0" Alias="x">
@@ -338,7 +338,7 @@ LIMIT 999
           </dxl:HashExprList>
           <dxl:Result>
             <dxl:Properties>
-              <dxl:Cost StartupCost="0" TotalCost="882705.003334" Rows="999.000000" Width="12"/>
+              <dxl:Cost StartupCost="0" TotalCost="882692.868834" Rows="1.000000" Width="12"/>
             </dxl:Properties>
             <dxl:ProjList>
               <dxl:ProjElem ColId="0" Alias="x">
@@ -355,7 +355,7 @@ LIMIT 999
             <dxl:OneTimeFilter/>
             <dxl:Limit>
               <dxl:Properties>
-                <dxl:Cost StartupCost="0" TotalCost="882704.991346" Rows="999.000000" Width="8"/>
+                <dxl:Cost StartupCost="0" TotalCost="882692.868822" Rows="1.000000" Width="8"/>
               </dxl:Properties>
               <dxl:ProjList>
                 <dxl:ProjElem ColId="0" Alias="x">
@@ -367,7 +367,7 @@ LIMIT 999
               </dxl:ProjList>
               <dxl:GatherMotion InputSegments="0,1,2" OutputSegments="1">
                 <dxl:Properties>
-                  <dxl:Cost StartupCost="0" TotalCost="882704.983354" Rows="1000.000000" Width="8"/>
+                  <dxl:Cost StartupCost="0" TotalCost="882692.868814" Rows="1.000000" Width="8"/>
                 </dxl:Properties>
                 <dxl:ProjList>
                   <dxl:ProjElem ColId="0" Alias="x">
@@ -381,7 +381,7 @@ LIMIT 999
                 <dxl:SortingColumnList/>
                 <dxl:NestedLoopJoin JoinType="Inner" IndexNestedLoopJoin="false" OuterRefAsParam="false">
                   <dxl:Properties>
-                    <dxl:Cost StartupCost="0" TotalCost="882704.953541" Rows="1000.000000" Width="8"/>
+                    <dxl:Cost StartupCost="0" TotalCost="882692.868784" Rows="1.000000" Width="8"/>
                   </dxl:Properties>
                   <dxl:ProjList>
                     <dxl:ProjElem ColId="0" Alias="x">
