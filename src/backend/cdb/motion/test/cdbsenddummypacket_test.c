@@ -7,6 +7,10 @@
 #include "../../motion/ic_udpifc.c"
 /* for readPacket(); its object is excluded from the link (EXCL_OBJS) */
 #include "../../motion/ic_tcp.c"
+#include "../../motion/ic_proxy_iobuf.h"
+#include "../../motion/ic_proxy_pkt_cache.h"
+#include "../../motion/ic_proxy_packet.h"
+#include "utils/resgroup.h"
 
 bool break_loop = false;
 
@@ -522,6 +526,129 @@ test_read_packet_valid_msgsize(void **state)
 	assert_int_equal(conn.recvBytes, sizeof(packet));
 }
 
+static void
+test_ibuf_noop_callback(void *opaque, const void *data, uint16 size)
+{
+	(void) opaque;
+	(void) data;
+	(void) size;
+}
+
+static uint16
+test_ibuf_get_packet_size(const void *data)
+{
+	uint16		sz;
+
+	memcpy(&sz, data, sizeof(uint16));
+	return sz;
+}
+
+static ICProxyIBuf test_ibuf;
+static bool test_ibuf_cache_ready = false;
+
+static void
+test_ibuf_reset(void)
+{
+	Gp_max_packet_size = 16384;
+	if (!test_ibuf_cache_ready)
+	{
+		ic_proxy_pkt_cache_init(IC_PROXY_MAX_PKT_SIZE);
+		test_ibuf_cache_ready = true;
+	}
+	memset(&test_ibuf, 0, sizeof(test_ibuf));
+	ic_proxy_ibuf_init(&test_ibuf, sizeof(uint16), test_ibuf_get_packet_size);
+}
+
+static void
+test_ibuf_push(uint8 *data, uint16 size)
+{
+	ic_proxy_ibuf_push(&test_ibuf, (const char *) data, size,
+					   test_ibuf_noop_callback, NULL);
+}
+
+/* wire-claimed packet size is rejected when it exceeds the cache buffer */
+static void
+test_ic_proxy_ibuf_oversized_packet(void **state)
+{
+	uint8		data[16];
+	uint16		claimed = 0xFFFF;
+
+	memset(data, 0, sizeof(data));
+	memcpy(data, &claimed, sizeof(uint16));
+
+	/* first push buffers the incomplete packet, second push re-evaluates it */
+	test_ibuf_reset();
+	EXPECT_ERROR_START
+	test_ibuf_push(data, 12);
+	test_ibuf_push(data, 4);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_GP_INTERCONNECTION_ERROR);
+}
+
+/* an in-range packet completes normally */
+static void
+test_ic_proxy_ibuf_valid_packet(void **state)
+{
+	uint8		data[16];
+	uint16		claimed = 12;
+
+	memset(data, 0, sizeof(data));
+	memcpy(data, &claimed, sizeof(uint16));
+
+	test_ibuf_reset();
+	EXPECT_ERROR_START
+	test_ibuf_push(data, 12);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, 0);
+}
+
+/* cpuset_len exceeding the remaining buffer is rejected */
+static void
+test_deserialize_resgroup_short_cpuset(void **state)
+{
+	ResGroupCaps caps;
+	Oid			groupId = 0;
+	char		buf[128];
+	int			len = 6 * (int) sizeof(int32) + (int) sizeof(int32);
+	unsigned int cpuset_len = 64;
+	unsigned int n = htonl(cpuset_len);
+
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + 6 * sizeof(int32), &n, sizeof(n));
+
+	EXPECT_ERROR_START
+	DeserializeResGroupInfo(&caps, &groupId, buf, len);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, ERROR);
+	assert_int_equal(reported_sqlerrcode, ERRCODE_PROTOCOL_VIOLATION);
+}
+
+/* a well-formed buffer deserializes without error */
+static void
+test_deserialize_resgroup_valid(void **state)
+{
+	ResGroupCaps caps;
+	Oid			groupId = 0;
+	char		buf[128];
+	int			len = 6 * (int) sizeof(int32) + (int) sizeof(int32) + 4 +
+	(int) sizeof(int32);
+	unsigned int cpuset_len = 4;
+	unsigned int n = htonl(cpuset_len);
+
+	memset(buf, 0, sizeof(buf));
+	memcpy(buf + 6 * sizeof(int32), &n, sizeof(n));
+
+	EXPECT_ERROR_START
+	DeserializeResGroupInfo(&caps, &groupId, buf, len);
+	EXPECT_ERROR_END
+
+	assert_int_equal(reported_elevel, 0);
+}
+
 /*
  * Test if IPv6 is supported.
  *
@@ -570,6 +697,10 @@ main(int argc, char* argv[])
 			unit_test(test_recv_tuple_chunk_valid_tcsize),
 			unit_test(test_read_packet_oversized_msgsize),
 			unit_test(test_read_packet_valid_msgsize),
+			unit_test(test_ic_proxy_ibuf_oversized_packet),
+			unit_test(test_ic_proxy_ibuf_valid_packet),
+			unit_test(test_deserialize_resgroup_short_cpuset),
+			unit_test(test_deserialize_resgroup_valid),
 		};
 
 		if (run_tests(guard_tests) != 0)

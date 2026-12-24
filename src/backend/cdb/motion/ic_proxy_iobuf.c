@@ -151,6 +151,19 @@ ic_proxy_ibuf_push(ICProxyIBuf *ibuf,
 			/* have a complete header now */
 
 			packet_size = ibuf->get_packet_size(ibuf->buf);
+
+			/*
+			 * packet_size comes from the packet header: bound it by the
+			 * buffer before appending any more bytes.
+			 */
+			if (packet_size > IC_PROXY_MAX_PKT_SIZE)
+				ereport(ERROR,
+						(errcode(ERRCODE_GP_INTERCONNECTION_ERROR),
+						 errmsg("interconnect error parsing message"),
+						 errdetail("packet size %u exceeds maximum packet size %zu",
+								   packet_size,
+								   (size_t) IC_PROXY_MAX_PKT_SIZE)));
+
 			if (packet_size > ibuf->len)
 			{
 				delta = Min(packet_size - ibuf->len, size);
