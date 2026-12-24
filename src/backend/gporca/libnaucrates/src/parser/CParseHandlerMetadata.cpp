@@ -253,10 +253,10 @@ CParseHandlerMetadata::GetSrcSysIdArray(const Attributes &attrs,
 			xml_str_sys_id, CDXLTokens::XmlstrToken(EdxltokenDot));
 		if (2 != xml_str_sys_id_tokenizer.countTokens())
 		{
-			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::GetDXLTokenStr(dxl_token_attr)->GetBuffer(),
-					   CDXLTokens::GetDXLTokenStr(dxl_token_element)
-						   ->GetBuffer());
+			GPOS_RAISE(
+				gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				CDXLTokens::GetDXLTokenStr(dxl_token_attr)->GetBuffer(),
+				CDXLTokens::GetDXLTokenStr(dxl_token_element)->GetBuffer());
 		}
 
 		XMLCh *xml_str_type = xml_str_sys_id_tokenizer.nextToken();

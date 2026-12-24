@@ -2813,10 +2813,8 @@ CDXLOperatorFactory::GetDatumGeneric(CDXLMemoryManager *dxl_memory_manager,
 		{
 			// unable to decode value. probably not Base64 encoded.
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)
-						   ->GetBuffer(),
-						   CDXLTokens::GetDXLTokenStr(target_elem)
-						   ->GetBuffer());
+					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 		}
 	}
 
@@ -2881,10 +2879,8 @@ CDXLOperatorFactory::Value(CDXLMemoryManager *dxl_memory_manager,
 	{
 		// unable to decode value. probably not Base64 encoded.
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::GetDXLTokenStr(EdxltokenValue)
-						   ->GetBuffer(),
-						   CDXLTokens::GetDXLTokenStr(target_elem)
-						   ->GetBuffer());
+				   CDXLTokens::GetDXLTokenStr(EdxltokenValue)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	return ExtractConvertAttrValueToLint(dxl_memory_manager, attrs,
@@ -2940,10 +2936,8 @@ CDXLOperatorFactory::GetDatumStatsDoubleMappable(
 		{
 			// unable to decode value. probably not Base64 encoded.
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)
-						   ->GetBuffer(),
-						   CDXLTokens::GetDXLTokenStr(target_elem)
-						   ->GetBuffer());
+					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 		}
 
 		value = ExtractConvertAttrValueToDouble(
@@ -3756,11 +3750,10 @@ CDXLOperatorFactory::MakeWindowRef(CDXLMemoryManager *dxl_memory_manager,
 	}
 	if (EdxlwinstageSentinel == dxl_win_stage)
 	{
-		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::GetDXLTokenStr(EdxltokenWindowrefStrategy)
-					   ->GetBuffer(),
-				   CDXLTokens::GetDXLTokenStr(EdxltokenScalarWindowref)
-					   ->GetBuffer());
+		GPOS_RAISE(
+			gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+			CDXLTokens::GetDXLTokenStr(EdxltokenWindowrefStrategy)->GetBuffer(),
+			CDXLTokens::GetDXLTokenStr(EdxltokenScalarWindowref)->GetBuffer());
 	}
 
 	return GPOS_NEW(mp) CDXLScalarWindowRef(

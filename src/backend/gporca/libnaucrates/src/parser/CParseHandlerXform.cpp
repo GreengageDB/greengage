@@ -91,7 +91,7 @@ CParseHandlerXform::StartElement(const XMLCh *const,  // element_uri,
 	{
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
 				   CDXLTokens::GetDXLTokenStr(EdxltokenName)->GetBuffer(),
-					   CDXLTokens::GetDXLTokenStr(EdxltokenXform)->GetBuffer());
+				   CDXLTokens::GetDXLTokenStr(EdxltokenXform)->GetBuffer());
 	}
 }
 

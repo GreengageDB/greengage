@@ -2170,8 +2170,9 @@ CTranslatorDXLToExpr::Ptabdesc(CDXLTableDescr *table_descr)
 		ULONG *pulPos = phmiulAttnoPosMapping->Find(&attno);
 		if (nullptr == pulPos)
 		{
-			GPOS_RAISE(gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
-					   GPOS_WSZ_LIT("column not found in the attribute mapping"));
+			GPOS_RAISE(
+				gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
+				GPOS_WSZ_LIT("column not found in the attribute mapping"));
 		}
 		const IMDColumn *pmdcolNext = pmdrel->GetMdCol(*pulPos);
 
@@ -2210,8 +2211,10 @@ CTranslatorDXLToExpr::Ptabdesc(CDXLTableDescr *table_descr)
 			ULONG *pulPos = phmiulAttnoColMapping->Find(&attrnum);
 			if (nullptr == pulPos)
 			{
-				GPOS_RAISE(gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
-						   GPOS_WSZ_LIT("partition column not found in the attribute mapping"));
+				GPOS_RAISE(
+					gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
+					GPOS_WSZ_LIT(
+						"partition column not found in the attribute mapping"));
 			}
 			ptabdesc->AddPartitionColumn(*pulPos);
 		}
@@ -4119,8 +4122,10 @@ CTranslatorDXLToExpr::AddDistributionColumns(
 		ULONG *pulPos = phmiulAttnoColMapping->Find(&attno);
 		if (nullptr == pulPos)
 		{
-			GPOS_RAISE(gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
-					   GPOS_WSZ_LIT("distribution column not found in the attribute mapping"));
+			GPOS_RAISE(
+				gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
+				GPOS_WSZ_LIT(
+					"distribution column not found in the attribute mapping"));
 		}
 
 		IMDId *opfamily = nullptr;

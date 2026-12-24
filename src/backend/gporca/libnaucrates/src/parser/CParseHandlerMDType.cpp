@@ -332,9 +332,10 @@ CParseHandlerMDType::EndElement(const XMLCh *const,	 // element_uri,
 
 		if (IMDId::EmdidGeneral != m_mdid->MdidType())
 		{
-			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
-						CDXLTokens::GetDXLTokenStr(EdxltokenMDType)->GetBuffer());
+			GPOS_RAISE(
+				gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
+				CDXLTokens::GetDXLTokenStr(EdxltokenMDType)->GetBuffer());
 		}
 
 		const CMDIdGPDB *pmdidGPDB = CMDIdGPDB::CastMdid(m_mdid);

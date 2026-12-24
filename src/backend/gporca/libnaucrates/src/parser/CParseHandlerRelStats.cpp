@@ -83,10 +83,10 @@ CParseHandlerRelStats::StartElement(const XMLCh *const,	 // element_uri,
 
 	if (IMDId::EmdidRelStats != mdid->MdidType())
 	{
-		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
-					   CDXLTokens::GetDXLTokenStr(EdxltokenRelationStats)
-					   ->GetBuffer());
+		GPOS_RAISE(
+			gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+			CDXLTokens::GetDXLTokenStr(EdxltokenMdid)->GetBuffer(),
+			CDXLTokens::GetDXLTokenStr(EdxltokenRelationStats)->GetBuffer());
 	}
 
 	// parse rows
