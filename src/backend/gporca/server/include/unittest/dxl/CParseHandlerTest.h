@@ -119,6 +119,10 @@ public:
 	// tests checking the "failing" tests
 	static GPOS_RESULT EresUnittest_RunAllNegativeTests();
 
+	// tests that literal generic wrapper elements are rejected with
+	// ExmiDXLUnexpectedTag
+	static GPOS_RESULT EresUnittest_GenericWrapperElement();
+
 };	// class CParseHandlerTest
 }  // namespace gpdxl
 

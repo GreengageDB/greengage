@@ -11479,8 +11479,12 @@ CloneFkReferencing(List **wqueue, Relation parentRel, Relation partRel)
 
 			att = TupleDescAttr(RelationGetDescr(partRel),
 								mapped_conkey[i] - 1);
+			/*
+			 * GPDB: copy the name, the constraint outlives partRel's relcache
+			 * entry when the ALTER TABLE work queue is dispatched.
+			 */
 			fkconstraint->fk_attrs = lappend(fkconstraint->fk_attrs,
-											 makeString(NameStr(att->attname)));
+											 makeString(pstrdup(NameStr(att->attname))));
 		}
 		if (ConstraintNameIsUsed(CONSTRAINT_RELATION,
 								 RelationGetRelid(partRel),

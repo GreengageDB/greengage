@@ -721,5 +721,49 @@ select * from bfv_explain_rows(
  GPORCA         |         1
 (1 row)
 
+-- A cross join with an empty input should produce the minimum
+-- row estimate of 1 regardless of the order of its inputs.
+select * from bfv_explain_rows(
+  'select * from empty_except_p1 cross join empty_except_p2');
+ optimizer_name | plan_rows 
+----------------+-----------
+ GPORCA         |         1
+(1 row)
+
+select * from bfv_explain_rows(
+  'select * from empty_except_p2 cross join empty_except_p1');
+ optimizer_name | plan_rows 
+----------------+-----------
+ GPORCA         |         1
+(1 row)
+
+-- Check LASJ cardinality estimation when multiple inner
+-- histogram buckets overlap the last outer histogram bucket.
+-- After splitting the outer bucket, ORCA should continue processing
+-- its upper remainder against subsequent inner buckets.
+create table lasj_outer (a int) distributed by (a);
+create table lasj_inner (a int) distributed by (a);
+insert into lasj_outer select generate_series(1, 1000);
+-- Populate the inner table with 150 distinct values from 100 to 249.
+insert into lasj_inner
+select 100 + (i % 150) from generate_series(1, 1500) i;
+-- Use a single outer histogram bucket and multiple inner buckets
+-- to exercise repeated splitting of the same outer bucket.
+alter table lasj_outer alter column a set statistics 1;
+alter table lasj_inner alter column a set statistics 10;
+analyze lasj_outer;
+analyze lasj_inner;
+-- Use a left outer join with an IS NULL filter to trigger LASJ
+-- histogram computation, which is disabled for a direct anti join.
+-- The query returns 850 rows. Allow for histogram estimation errors.
+select optimizer_name, plan_rows between 800 and 900 as estimate_ok
+from bfv_explain_rows(
+  'select * from lasj_outer o left join lasj_inner i on o.a = i.a where i.a is null');
+ optimizer_name | estimate_ok 
+----------------+-------------
+ GPORCA         | t
+(1 row)
+
+drop table lasj_outer, lasj_inner;
 drop function bfv_explain_rows(text);
 drop table empty_except_p1, empty_except_p2, empty_except_t3;
