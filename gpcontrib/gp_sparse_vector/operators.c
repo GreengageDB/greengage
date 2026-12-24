@@ -51,8 +51,29 @@ svec_concat_replicate(PG_FUNCTION_ARGS)
 	char *vals,*index;
 	int l_val_len = left->vals->len;
 	int l_ind_len = left->index->len;
-	int val_len=l_val_len*multiplier;
-	int ind_len=l_ind_len*multiplier;
+	int64 val_len;
+	int64 ind_len;
+	int64 unique_count;
+	int64 total_count;
+
+	if (multiplier <= 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("svec replication multiplier must be positive")));
+
+	val_len = (int64) l_val_len * multiplier;
+	ind_len = (int64) l_ind_len * multiplier;
+	unique_count = (int64) multiplier * left->unique_value_count;
+	total_count  = (int64) multiplier * left->total_value_count;
+
+	if (val_len > MaxAllocSize || ind_len > MaxAllocSize)
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("svec replication result is too large")));
+	if (unique_count > PG_INT32_MAX || total_count > PG_INT32_MAX)
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("svec replication result is too large")));
 
 	vals = (char *)palloc(sizeof(char)*val_len);
 	index = (char *)palloc(sizeof(char)*ind_len);
@@ -63,11 +84,11 @@ svec_concat_replicate(PG_FUNCTION_ARGS)
 		memcpy(index+i*l_ind_len,left->index->data,l_ind_len);
 	}
 
-	sdata->vals  = makeStringInfoFromData(vals,val_len);
-	sdata->index = makeStringInfoFromData(index,ind_len);
+	sdata->vals  = makeStringInfoFromData(vals,(int) val_len);
+	sdata->index = makeStringInfoFromData(index,(int) ind_len);
 	sdata->type_of_data = left->type_of_data;
-	sdata->unique_value_count = multiplier * left->unique_value_count;
-	sdata->total_value_count  = multiplier * left->total_value_count;
+	sdata->unique_value_count = (int) unique_count;
+	sdata->total_value_count  = (int) total_count;
 
 	PG_RETURN_SVECTYPE_P(svec_from_sparsedata(sdata,true));
 }

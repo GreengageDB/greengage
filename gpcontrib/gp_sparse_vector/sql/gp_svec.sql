@@ -86,5 +86,56 @@ SELECT DISTINCT a.table_name, a.character_maximum_length
 FROM information_schema.columns a INNER JOIN information_schema.columns b ON a.table_name=b.table_name AND a.column_name=b.column_name 
 WHERE a.character_maximum_length == b.character_maximum_length ORDER BY a.table_name;
 
+-- Binary receive path validation. svec_recv_test() maps the C-level
+-- receive wrapper into this test database only; it is not part of the
+-- installed extension's SQL.
+CREATE FUNCTION svec_recv_test(bytea) RETURNS svec
+AS 'gp_svec.so', 'svec_recv_test' LANGUAGE C IMMUTABLE STRICT;
+
+-- a valid wire image round-trips
+SELECT svec_recv_test(svec_send('{1,1,1}:{1,2,3}'::svec))::text AS roundtrip;
+
+-- wrong data type oid
+SELECT svec_recv_test(decode('0000001900000000000000000000000000000000','hex'));
+
+-- negative counts
+SELECT svec_recv_test(decode('000002BDFFFFFFFF000000000000000000000000','hex'));
+
+-- values length does not match the unique value count (4 bytes for 1 float8)
+SELECT svec_recv_test(decode('000002BD0000000100000001000000040000000100000000FF','hex'));
+
+-- run lengths do not add up to the total (one run of 1, total 2)
+SELECT svec_recv_test(decode('000002BD000000010000000200000008000000010000000000000000FF','hex'));
+
+-- trailing bytes after the index (unique 1 but two run entries)
+SELECT svec_recv_test(decode('000002BD000000010000000100000008000000020000000000000000FFFF','hex'));
+
+-- index shorter than the unique value count
+SELECT svec_recv_test(decode('000002BD0000000200000002000000100000000100000000000000000000000000000000FF','hex'));
+
+-- invalid run-length entry size (first byte 3 -> size 4)
+SELECT svec_recv_test(decode('000002BD00000001000000010000000800000004000000000000000003000000','hex'));
+
+-- a zero run length (3-byte entry, value 0)
+SELECT svec_recv_test(decode('000002BD000000010000000100000008000000030000000000000000020000','hex'));
+
+-- run lengths that overflow int64 when summed (two huge 9-byte entries)
+SELECT svec_recv_test(decode('000002BD000000020000000200000010000000120000000000000000000000000000000008FFFFFFFFFFFFFF7F08FFFFFFFFFFFFFF7F','hex'));
+
+DROP FUNCTION svec_recv_test(bytea);
+
+-- size overflow in scalar replication: result sizes and counts are
+-- checked before allocating
+SELECT 0 *|| '{1,1}:{2,3}'::svec;
+SELECT 536870912 *|| '{1,1}:{2,3}'::svec;
+SELECT 268435456 *|| '{1,1}:{2,3}'::svec;
+
+-- a valid replication still works
+SELECT 3 *|| '{1,1}:{2,3}'::svec AS replicated;
+
+-- negative run lengths and overflowing totals are rejected at input
+SELECT '{1,-1}:{2,3}'::svec;
+SELECT '{4611686018427387903,4611686018427387903}:{2,3}'::svec;
+
 DROP EXTENSION gp_sparse_vector;
 RESET search_path;
