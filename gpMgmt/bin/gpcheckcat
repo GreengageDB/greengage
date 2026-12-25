@@ -328,6 +328,9 @@ def connect(user=None, password=None, host=None, port=None,
     # unset search path due to CVE-2018-1058
     options = '-c search_path='
     options += ' -c gp_dispatch_drop_always=on'
+    # The consistency checks create temporary tables inside SERIALIZABLE
+    # transactions, which the in-memory temporary catalog refuses (doc/tempcat.md).
+    options += ' -c gp_enable_temp_memory_catalog=off'
     if utilityMode:
         options += ' -c gp_role=utility'
     for val in GV.opt['-x']:

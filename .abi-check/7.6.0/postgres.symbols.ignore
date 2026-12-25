@@ -2,3 +2,6 @@ TTSOpsBufferHeapTuple
 TTSOpsHeapTuple
 TTSOpsMinimalTuple
 TTSOpsVirtual
+ConfigureNamesBool_gp
+ConfigureNamesInt_gp
+MainLWLockNames

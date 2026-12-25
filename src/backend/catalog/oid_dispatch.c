@@ -78,6 +78,7 @@
 
 #include "postgres.h"
 
+#include "access/tempcat.h"
 #include "catalog/catalog.h"
 #include "catalog/indexing.h"
 #include "catalog/pg_am.h"
@@ -454,6 +455,18 @@ GetNewOrPreassignedOid(Relation relation, Oid indexId, AttrNumber oidcolumn,
 					 RelationGetRelationName(relation), searchkey->objname ? searchkey->objname : "",
 					 searchkey->namespaceOid, searchkey->keyOid1, searchkey->keyOid2);
 		}
+
+		/*
+		 * The coordinator checked the OID against its own registry only: a
+		 * utility-mode session on this segment may hold it.
+		 */
+		if (OidIsValid(oid) && IsTempTableScopeFor(relation) &&
+			!tempcat_note_reserved_oid(oid))
+			ereport(ERROR,
+					(errcode(ERRCODE_UNIQUE_VIOLATION),
+					 errmsg("pre-assigned OID %u for %s tuple \"%s\" is reserved for a temporary object of another session",
+							oid, RelationGetRelationName(relation),
+							searchkey->objname ? searchkey->objname : "")));
 	}
 	else if (Gp_role == GP_ROLE_DISPATCH)
 	{

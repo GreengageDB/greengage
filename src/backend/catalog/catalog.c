@@ -25,6 +25,7 @@
 #include "access/sysattr.h"
 #include "access/table.h"
 #include "access/transam.h"
+#include "access/tempcat.h"
 #include "catalog/catalog.h"
 #include "catalog/indexing.h"
 #include "catalog/namespace.h"
@@ -611,6 +612,7 @@ GetNewOidWithIndex(Relation relation, Oid indexId, AttrNumber oidcolumn)
 	SysScanDesc scan;
 	ScanKeyData key;
 	bool		collides;
+	bool		tempcat_reserve = IsTempTableScopeFor(relation);
 
 	/* Only system relations are supported */
 	Assert(IsSystemRelation(relation));
@@ -650,6 +652,19 @@ GetNewOidWithIndex(Relation relation, Oid indexId, AttrNumber oidcolumn)
 			collides = true;
 
 		systable_endscan(scan);
+
+		/*
+		 * A virtual temp memory catalog row is not in this index: check
+		 * the shared reservation registry instead, or the counter could
+		 * wrap onto another session's (or our own) temporary object.
+		 */
+		if (!collides)
+		{
+			if (tempcat_reserve)
+				collides = !tempcat_note_reserved_oid(newOid);
+			else if (tempcat_registry_oid_taken(newOid))
+				collides = true;
+		}
 	} while (collides);
 
 	/*
