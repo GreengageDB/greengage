@@ -198,6 +198,9 @@ ArrayCmpAnyEmptyLessThan ArrayCmpAll-Disjunct ArrayCmpAll-Disjunct-2;
 CCTEPropertiesTest:
 CTE-PushProperties CTE-NoPushProperties;
 
+CCTEPartPredStatsTest:
+CTE-PartPred-ComputedCol  CTE-PartPred-SharedScan CTE-PartPred-OuterFilter;
+
 CProjectTest:
 ProjectWithConstant ProjectWithTextConstant ProjectSetFunction Equivalence-class-project-over-LOJ;
 
