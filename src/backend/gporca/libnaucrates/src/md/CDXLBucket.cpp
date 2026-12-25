@@ -54,8 +54,8 @@ CDXLBucket::CDXLBucket(CDXLDatum *dxl_datum_lower, CDXLDatum *dxl_datum_upper,
 //---------------------------------------------------------------------------
 CDXLBucket::~CDXLBucket()
 {
-	m_lower_bound_dxl_datum->Release();
-	m_upper_bound_dxl_datum->Release();
+	CRefCount::SafeRelease(m_lower_bound_dxl_datum);
+	CRefCount::SafeRelease(m_upper_bound_dxl_datum);
 }
 
 //---------------------------------------------------------------------------
