@@ -220,6 +220,12 @@ $(call recurse,installcheck-world, \
 $(call recurse,installcheck-world, \
 			   src/test/modules/test_custom_scan,install installcheck)
 
+# GPDB: for the same reason, build and run test_escape here. It checks the
+# client-side escaping functions (CVE-2025-1094) with a TAP test that starts
+# its own instance; its test program is not meant to be installed.
+$(call recurse,installcheck-world, \
+			   src/test/modules/test_escape,all installcheck)
+
 .PHONY: installcheck-mirrorless
 installcheck-mirrorless: submake-generated-headers
 	$(MAKE) -C src/test/regress installcheck-mirrorless
