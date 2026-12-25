@@ -2341,7 +2341,10 @@ CDXLOperatorFactory::MakeMdIdFromStr(CDXLMemoryManager *dxl_memory_manager,
 			break;
 
 		default:
-			GPOS_ASSERT(!"Unrecognized mdid type");
+			// the mdid type token comes from the document
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+					   CDXLTokens::GetDXLTokenStr(target_attr)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	remaining_tokens->Release();
@@ -2550,6 +2553,20 @@ CDXLOperatorFactory::GetDatumVal(CDXLMemoryManager *dxl_memory_manager,
 	// get the type id and value of the datum from attributes
 	IMDId *mdid = ExtractConvertAttrValueToMdId(dxl_memory_manager, attrs,
 												EdxltokenTypeId, target_elem);
+
+	/*
+	 * A serialized datum may carry any mdid type; CastMdid on a
+	 * non-GPDB mdid is undefined, and the assert below compiles out in
+	 * release builds, leaving the cast unchecked.  Raise like any other
+	 * malformed document.
+	 */
+	if (nullptr == mdid || IMDId::EmdidGeneral != mdid->MdidType())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenTypeId)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
+	}
+
 	GPOS_ASSERT(IMDId::EmdidGeneral == mdid->MdidType());
 	CMDIdGPDB *gpdb_mdid = CMDIdGPDB::CastMdid(mdid);
 
@@ -2796,8 +2813,8 @@ CDXLOperatorFactory::GetDatumGeneric(CDXLMemoryManager *dxl_memory_manager,
 		{
 			// unable to decode value. probably not Base64 encoded.
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::XmlstrToken(EdxltokenValue),
-					   CDXLTokens::GetDXLTokenStr(target_elem));
+					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 		}
 	}
 
@@ -2862,8 +2879,8 @@ CDXLOperatorFactory::Value(CDXLMemoryManager *dxl_memory_manager,
 	{
 		// unable to decode value. probably not Base64 encoded.
 		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-				   CDXLTokens::XmlstrToken(EdxltokenValue),
-				   CDXLTokens::GetDXLTokenStr(target_elem));
+				   CDXLTokens::GetDXLTokenStr(EdxltokenValue)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 	}
 
 	return ExtractConvertAttrValueToLint(dxl_memory_manager, attrs,
@@ -2919,8 +2936,8 @@ CDXLOperatorFactory::GetDatumStatsDoubleMappable(
 		{
 			// unable to decode value. probably not Base64 encoded.
 			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
-					   CDXLTokens::XmlstrToken(EdxltokenValue),
-					   CDXLTokens::GetDXLTokenStr(target_elem));
+					   CDXLTokens::GetDXLTokenStr(EdxltokenValue)->GetBuffer(),
+					   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
 		}
 
 		value = ExtractConvertAttrValueToDouble(
@@ -3655,7 +3672,12 @@ CDXLOperatorFactory::Sysid(CDXLMemoryManager *dxl_memory_manager,
 	// get sysid components
 	XMLStringTokenizer sys_id_components(xml_val,
 										 CDXLTokens::XmlstrToken(EdxltokenDot));
-	GPOS_ASSERT(2 == sys_id_components.countTokens());
+	if (2 != sys_id_components.countTokens())
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::GetDXLTokenStr(target_attr)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(target_elem)->GetBuffer());
+	}
 
 	XMLCh *sys_id_comp = sys_id_components.nextToken();
 	ULONG type = CDXLOperatorFactory::ConvertAttrValueToUlong(
@@ -3726,7 +3748,13 @@ CDXLOperatorFactory::MakeWindowRef(CDXLMemoryManager *dxl_memory_manager,
 			break;
 		}
 	}
-	GPOS_ASSERT(EdxlwinstageSentinel != dxl_win_stage);
+	if (EdxlwinstageSentinel == dxl_win_stage)
+	{
+		GPOS_RAISE(
+			gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+			CDXLTokens::GetDXLTokenStr(EdxltokenWindowrefStrategy)->GetBuffer(),
+			CDXLTokens::GetDXLTokenStr(EdxltokenScalarWindowref)->GetBuffer());
+	}
 
 	return GPOS_NEW(mp) CDXLScalarWindowRef(
 		mp, mdid_func, mdid_return_type, is_distinct, is_star_arg,
