@@ -147,18 +147,19 @@ static const char BinarySignature[11] = "PGCOPY\n\377\r\n\0";
 
 
 /* non-export function prototypes */
-static CopyState BeginCopy(bool is_from, Relation rel, Node *raw_query,
-						   const char *queryString, List *attnamelist, List *options,
-						   TupleDesc tupDesc);
+static CopyState BeginCopy(const CopyStmt *stmt, bool is_from, Relation rel,
+						   Node *raw_query, const char *queryString,
+						   List *attnamelist, List *options, TupleDesc tupDesc);
 static void EndCopy(CopyState cstate);
-static CopyState BeginCopyTo(Relation rel, Node *query, const char *queryString,
-							 const char *filename, bool is_program, List *attnamelist,
-							 List *options, bool skip_ext_partition);
+static CopyState BeginCopyTo(const CopyStmt *stmt, Relation rel, Node *query,
+							 const char *queryString, const char *filename,
+							 bool is_program, List *attnamelist, List *options,
+							 bool skip_ext_partition);
 static void EndCopyTo(CopyState cstate, uint64 *processed);
-static uint64 DoCopyTo(CopyState cstate);
-static uint64 CopyToDispatch(CopyState cstate);
+static uint64 DoCopyTo(CopyState cstate, const CopyStmt *stmt);
+static uint64 CopyToDispatch(CopyState cstate, const CopyStmt *stmt);
 static uint64 CopyTo(CopyState cstate);
-static uint64 CopyFrom(CopyState cstate);
+static uint64 CopyFrom(CopyState cstate, const CopyStmt *stmt);
 static uint64 CopyDispatchOnSegment(CopyState cstate, const CopyStmt *stmt);
 static uint64 CopyToQueryOnSegment(CopyState cstate);
 static void CopyFromUpdateAOInsertCountInPartitions(HTAB *partition_hash,
@@ -271,12 +272,6 @@ cstate->attribute_buf.cursor = 0;
 line_buf_with_lineno.len = 0; \
 line_buf_with_lineno.data[0] = '\0'; \
 line_buf_with_lineno.cursor = 0;
-
-static volatile CopyState glob_cstate = NULL;
-
-
-/* GPDB_91_MERGE_FIXME: passing through a global variable like this is ugly */
-static CopyStmt *glob_copystmt = NULL;
 
 /*
  * Testing GUC: When enabled, COPY FROM prints an INFO line to indicate which
@@ -1000,9 +995,6 @@ DoCopy(const CopyStmt *stmt, const char *queryString, uint64 *processed)
 	TupleDesc	tupDesc;
 	List	   *options;
 
-	glob_cstate = NULL;
-	glob_copystmt = (CopyStmt *) stmt;
-
 	options = stmt->options;
 
 	if (stmt->sreh && !is_from)
@@ -1157,7 +1149,7 @@ DoCopy(const CopyStmt *stmt, const char *queryString, uint64 *processed)
 			if (Gp_role == GP_ROLE_DISPATCH && cstate->on_segment)
 				*processed = CopyDispatchOnSegment(cstate, stmt);
 			else
-				*processed = CopyFrom(cstate);	/* copy from file to database */
+				*processed = CopyFrom(cstate, stmt);	/* copy from file to database */
 		}
 		PG_CATCH();
 		{
@@ -1177,48 +1169,32 @@ DoCopy(const CopyStmt *stmt, const char *queryString, uint64 *processed)
 	else
 	{
 		/*
-		 * GPDB_91_MERGE_FIXME: ExecutorStart() is called in BeginCopyTo,
-		 * but the TRY-CATCH block only starts here. If an error is
-		 * thrown in-between, we would fail to call mppExecutorCleanup. We
-		 * really should be using a ResourceOwner or something else for
-		 * cleanup, instead of TRY-CATCH blocks...
-		 *
-		 * Update: I tried to fix this using the glob_cstate hack. It's ugly,
-		 * but fixes at least some cases that came up in regression tests.
+		 * No MPP cleanup is needed here if the query of COPY (query) TO
+		 * fails. ExecutorStart(), ExecutorRun() and ExecutorFinish() call
+		 * mppExecutorCleanup() themselves, and if an error is thrown between
+		 * them, the dispatcher state and the interconnect are released with
+		 * their resource owner at (sub)transaction abort.
 		 */
-		PG_TRY();
+		cstate = BeginCopyTo(stmt, rel, stmt->query, queryString,
+							 stmt->filename, stmt->is_program,
+							 stmt->attlist, options, stmt->skip_ext_partition);
+
+		cstate->partitions = stmt->partitions;
+
+		/*
+		 * "copy t to file on segment"					CopyDispatchOnSegment
+		 * "copy (select * from t) to file on segment"	CopyToQueryOnSegment
+		 * "copy t/(select * from t) to file"			DoCopyTo
+		 */
+		if (Gp_role == GP_ROLE_DISPATCH && cstate->on_segment)
 		{
-			cstate = BeginCopyTo(rel, stmt->query, queryString,
-								 stmt->filename, stmt->is_program,
-								 stmt->attlist, options, stmt->skip_ext_partition);
-
-			cstate->partitions = stmt->partitions;
-
-			/*
-			 * "copy t to file on segment"					CopyDispatchOnSegment
-			 * "copy (select * from t) to file on segment"	CopyToQueryOnSegment
-			 * "copy t/(select * from t) to file"			DoCopyTo
-			 */
-			if (Gp_role == GP_ROLE_DISPATCH && cstate->on_segment)
-			{
-				if (cstate->rel)
-					*processed = CopyDispatchOnSegment(cstate, stmt);
-				else
-					*processed = CopyToQueryOnSegment(cstate);
-			}
+			if (cstate->rel)
+				*processed = CopyDispatchOnSegment(cstate, stmt);
 			else
-				*processed = DoCopyTo(cstate);	/* copy from database to file */
+				*processed = CopyToQueryOnSegment(cstate);
 		}
-		PG_CATCH();
-		{
-			if (glob_cstate && glob_cstate->queryDesc)
-			{
-				/* should shutdown the mpp stuff such as interconnect and dispatch thread */
-				mppExecutorCleanup(glob_cstate->queryDesc);
-			}
-			PG_RE_THROW();
-		}
-		PG_END_TRY();
+		else
+			*processed = DoCopyTo(cstate, stmt);	/* copy from database to file */
 
 		EndCopyTo(cstate, processed);
 	}
@@ -1768,9 +1744,13 @@ ProcessCopyOptions(CopyState cstate,
  *
  * If in the text format, delimit columns with delimiter <delim> and print
  * NULL values as <null_print>.
+ *
+ * 'stmt' is the COPY statement being executed. It is needed only for
+ * COPY (query) TO ... ON SEGMENT, to pass the target on to the segments.
  */
 static CopyState
-BeginCopy(bool is_from,
+BeginCopy(const CopyStmt *stmt,
+		  bool is_from,
 		  Relation rel,
 		  Node *raw_query,
 		  const char *queryString,
@@ -1786,8 +1766,6 @@ BeginCopy(bool is_from,
 
 	/* Allocate workspace and zero all fields */
 	cstate = (CopyStateData *) palloc0(sizeof(CopyStateData));
-
-	glob_cstate = cstate;
 
 	/*
 	 * We allocate everything used by a cstate in a new memory context. This
@@ -1905,7 +1883,7 @@ BeginCopy(bool is_from,
 											GP_INSTRUMENT_OPTS);
 		if (cstate->on_segment)
 			cstate->queryDesc->plannedstmt->copyIntoClause =
-					MakeCopyIntoClause(glob_copystmt);
+					MakeCopyIntoClause((CopyStmt *) stmt);
 
 		if (gp_enable_gpperfmon && Gp_role == GP_ROLE_DISPATCH)
 		{
@@ -2271,7 +2249,7 @@ BeginCopyToOnSegment(QueryDesc *queryDesc)
 
 	copyIntoClause = queryDesc->plannedstmt->copyIntoClause;
 	tupDesc = queryDesc->tupDesc;
-	cstate = BeginCopy(false, NULL, NULL, NULL, copyIntoClause->attlist,
+	cstate = BeginCopy(NULL, false, NULL, NULL, NULL, copyIntoClause->attlist,
 					   copyIntoClause->options, tupDesc);
 	oldcontext = MemoryContextSwitchTo(cstate->copycontext);
 
@@ -2412,7 +2390,8 @@ BeginCopyToOnSegment(QueryDesc *queryDesc)
  * Setup CopyState to read tuples from a table or a query for COPY TO.
  */
 static CopyState
-BeginCopyTo(Relation rel,
+BeginCopyTo(const CopyStmt *stmt,
+			Relation rel,
 			Node *query,
 			const char *queryString,
 			const char *filename,
@@ -2465,7 +2444,8 @@ BeginCopyTo(Relation rel,
 				 errhint("Try the COPY (SELECT ...) TO variant.")));
 	}
 
-	cstate = BeginCopy(false, rel, query, queryString, attnamelist, options, NULL);
+	cstate = BeginCopy(stmt, false, rel, query, queryString, attnamelist,
+					   options, NULL);
 	oldcontext = MemoryContextSwitchTo(cstate->copycontext);
 
 	cstate->skip_ext_partition = skip_ext_partition;
@@ -2590,7 +2570,7 @@ BeginCopyToForeignTable(Relation forrel, List *options)
 
 	Assert(RelationIsExternal(forrel) || RelationIsForeign(forrel));
 
-	cstate = BeginCopy(false, forrel, NULL, NULL, NIL, options, NULL);
+	cstate = BeginCopy(NULL, false, forrel, NULL, NULL, NIL, options, NULL);
 	cstate->dispatch_mode = COPY_DIRECT;
 
 	/*
@@ -2618,7 +2598,7 @@ BeginCopyToForeignTable(Relation forrel, List *options)
  * so we don't need to plaster a lot of variables with "volatile".
  */
 static uint64
-DoCopyTo(CopyState cstate)
+DoCopyTo(CopyState cstate, const CopyStmt *stmt)
 {
 	bool		pipe = (cstate->filename == NULL);
 	bool		fe_copy = (pipe && whereToSendOutput == DestRemote);
@@ -2642,7 +2622,7 @@ DoCopyTo(CopyState cstate)
 		 * dispatching COPY commands to executors.
 		 */
 		if (Gp_role == GP_ROLE_DISPATCH && cstate->rel && cstate->rel->rd_cdbpolicy)
-			processed = CopyToDispatch(cstate);
+			processed = CopyToDispatch(cstate, stmt);
 		else
 			processed = CopyTo(cstate);
 
@@ -2720,9 +2700,8 @@ EndCopyTo(CopyState cstate, uint64 *processed)
  * each of the executors and gathers all the results and writes it out.
  */
 static uint64
-CopyToDispatch(CopyState cstate)
+CopyToDispatch(CopyState cstate, const CopyStmt *stmt)
 {
-	CopyStmt   *stmt = glob_copystmt;
 	TupleDesc	tupDesc;
 	int			num_phys_attrs;
 	int			attr_count;
@@ -2757,7 +2736,7 @@ CopyToDispatch(CopyState cstate)
 	{
 		bool		done;
 
-		cdbCopyStart(cdbCopy, stmt,
+		cdbCopyStart(cdbCopy, (CopyStmt *) stmt,
 					 RelationBuildPartitionDesc(cstate->rel, false),
 					 NIL,
 					 cstate->file_encoding);
@@ -3540,9 +3519,12 @@ cdbFlushInsertBatches(List *resultRels,
 
 /*
  * Copy FROM file to relation.
+ *
+ * 'stmt' is the COPY statement being executed. It is needed only in the
+ * dispatcher, to start the COPY on the segments.
  */
 static uint64
-CopyFrom(CopyState cstate)
+CopyFrom(CopyState cstate, const CopyStmt *stmt)
 {
 	TupleDesc	tupDesc;
 	AttrNumber	num_phys_attrs,
@@ -3902,7 +3884,7 @@ CopyFrom(CopyState cstate)
 		 */
 		elog(DEBUG5, "COPY command sent to segdbs");
 
-		cdbCopyStart(cdbCopy, glob_copystmt,
+		cdbCopyStart(cdbCopy, (CopyStmt *) stmt,
 					 estate->es_result_partitions, cstate->ao_segnos, cstate->file_encoding);
 
 		/*
@@ -4647,7 +4629,7 @@ BeginCopyFrom(Relation rel,
 	/* rel will need be copied to cstate->rel and must not be NULL */
 	Assert(rel);
 
-	cstate = BeginCopy(true, rel, NULL, NULL, attnamelist, options, NULL);
+	cstate = BeginCopy(NULL, true, rel, NULL, NULL, attnamelist, options, NULL);
 	oldcontext = MemoryContextSwitchTo(cstate->copycontext);
 
 	/*
