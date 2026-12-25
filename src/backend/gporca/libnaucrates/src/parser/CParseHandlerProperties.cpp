@@ -152,6 +152,12 @@ CParseHandlerProperties::EndElement(const XMLCh *const,	 // element_uri,
 	CParseHandlerCost *parse_handler_cost =
 		dynamic_cast<CParseHandlerCost *>((*this)[0]);
 
+	if (nullptr == parse_handler_cost)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::XmlstrToken(EdxltokenCost));
+	}
+
 	CDXLOperatorCost *cost = parse_handler_cost->GetDXLOperatorCost();
 	cost->AddRef();
 
@@ -159,6 +165,12 @@ CParseHandlerProperties::EndElement(const XMLCh *const,	 // element_uri,
 	{
 		CParseHandlerStatsDerivedRelation *parse_handler_stats =
 			dynamic_cast<CParseHandlerStatsDerivedRelation *>((*this)[1]);
+
+		if (nullptr == parse_handler_stats)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenStatsDerivedRelation));
+		}
 
 		CDXLStatsDerivedRelation *dxl_stats_derived_relation =
 			parse_handler_stats->GetDxlStatsDrvdRelation();

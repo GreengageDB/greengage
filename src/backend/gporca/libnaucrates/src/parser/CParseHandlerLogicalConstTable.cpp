@@ -93,7 +93,12 @@ CParseHandlerLogicalConstTable::StartElement(
 	{
 		// we must have already seen a logical const table and a const tuple
 		GPOS_ASSERT(nullptr != m_const_tuples_datum_array);
-		GPOS_ASSERT(nullptr != m_dxl_datum_array);
+
+		if (nullptr == m_dxl_datum_array)
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+					   CDXLTokens::XmlstrToken(EdxltokenDatum));
+		}
 
 		// translate the datum and add it to the datum array
 		CDXLDatum *dxl_datum = CDXLOperatorFactory::GetDatumVal(

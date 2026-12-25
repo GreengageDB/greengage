@@ -206,7 +206,19 @@ CParseHandlerMetadata::EndElement(const XMLCh *const,  // element_uri,
 		CParseHandlerMetadataObject *metadata_obj_parse_handler =
 			dynamic_cast<CParseHandlerMetadataObject *>((*this)[idx]);
 
-		GPOS_ASSERT(nullptr != metadata_obj_parse_handler->GetImdObj());
+		/*
+		 * A metadata document may contain children that are not
+		 * MetadataObject handlers, or a handler whose object is absent;
+		 * both are rejected here, because only a handler with a
+		 * constructed metadata object may contribute to the result array.
+		 */
+		if (nullptr == metadata_obj_parse_handler ||
+			nullptr == metadata_obj_parse_handler->GetImdObj())
+		{
+			GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLUnexpectedTag,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenMetadataObject)
+					   ->GetBuffer());
+		}
 
 		IMDCacheObject *imdobj = metadata_obj_parse_handler->GetImdObj();
 		imdobj->AddRef();

@@ -111,26 +111,26 @@ CMDTypeGenericGPDB::~CMDTypeGenericGPDB()
 	CRefCount::SafeRelease(m_distr_opfamily);
 	CRefCount::SafeRelease(m_legacy_distr_opfamily);
 	CRefCount::SafeRelease(m_part_opfamily);
-	m_mdid_op_eq->Release();
-	m_mdid_op_neq->Release();
-	m_mdid_op_lt->Release();
-	m_mdid_op_leq->Release();
-	m_mdid_op_gt->Release();
-	m_mdid_op_geq->Release();
-	m_mdid_op_cmp->Release();
-	m_mdid_type_array->Release();
-	m_mdid_min->Release();
-	m_mdid_max->Release();
-	m_mdid_avg->Release();
-	m_mdid_sum->Release();
-	m_mdid_count->Release();
+	CRefCount::SafeRelease(m_mdid_op_eq);
+	CRefCount::SafeRelease(m_mdid_op_neq);
+	CRefCount::SafeRelease(m_mdid_op_lt);
+	CRefCount::SafeRelease(m_mdid_op_leq);
+	CRefCount::SafeRelease(m_mdid_op_gt);
+	CRefCount::SafeRelease(m_mdid_op_geq);
+	CRefCount::SafeRelease(m_mdid_op_cmp);
+	CRefCount::SafeRelease(m_mdid_type_array);
+	CRefCount::SafeRelease(m_mdid_min);
+	CRefCount::SafeRelease(m_mdid_max);
+	CRefCount::SafeRelease(m_mdid_avg);
+	CRefCount::SafeRelease(m_mdid_sum);
+	CRefCount::SafeRelease(m_mdid_count);
 	CRefCount::SafeRelease(m_mdid_base_relation);
 	GPOS_DELETE(m_mdname);
 	if (nullptr != m_dxl_str)
 	{
 		GPOS_DELETE(m_dxl_str);
 	}
-	m_datum_null->Release();
+	CRefCount::SafeRelease(m_datum_null);
 }
 
 const CWStringDynamic *
