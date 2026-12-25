@@ -53,3 +53,23 @@ SELECT gp_hyperloglog_get_estimate('8gYCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
 -- b) Test convert an invalid hloglog counter.
 SELECT gp_hyperloglog_get_estimate('blah');
+
+-- 5. Malformed counters must be rejected at receive time.
+-- a) Invalid base64 input.
+SELECT '!!!!'::gp_hyperloglog_estimator;
+
+-- b) Too short to hold the header.
+SELECT 'blah'::gp_hyperloglog_estimator;
+
+-- c) Out-of-range bin width.
+SELECT 'DBACAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='::gp_hyperloglog_estimator;
+
+-- d) Index bits out of range (b=30).
+SELECT 'HggCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='::gp_hyperloglog_estimator;
+
+-- e) Declared dense layout larger than the buffer.
+SELECT 'BAUCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='::gp_hyperloglog_estimator;
+
+-- f) A valid counter must survive a text round-trip.
+SELECT gp_hyperloglog_get_estimate((gp_hyperloglog_accum(x::text)::text)::gp_hyperloglog_estimator)
+  FROM (SELECT md5(i::text) AS x FROM generate_series(1, 100)i) t;
