@@ -186,17 +186,20 @@ test__DatumStreamBlockRead_Get__SignExtends(void **state)
 	/* As CharGetDatum: extended with the sign where the platform's char has one. */
 	dsr.typeInfo.datumlen = 1;
 	dsr.datump = (uint8 *) &c;
+	dsr.datum_afterp = dsr.datump + sizeof(c);
 	DatumStreamBlockRead_Get(&dsr, &datum, &null);
 	assert_false(null);
 	assert_true(datum == fetch_att(&c, true, 1));
 
 	dsr.typeInfo.datumlen = 2;
 	dsr.datump = (uint8 *) &i16;
+	dsr.datum_afterp = dsr.datump + sizeof(i16);
 	DatumStreamBlockRead_Get(&dsr, &datum, &null);
 	assert_true(datum == fetch_att(&i16, true, 2));
 
 	dsr.typeInfo.datumlen = 4;
 	dsr.datump = (uint8 *) &i32;
+	dsr.datum_afterp = dsr.datump + sizeof(i32);
 	DatumStreamBlockRead_Get(&dsr, &datum, &null);
 	assert_true(datum == fetch_att(&i32, true, 4));
 
