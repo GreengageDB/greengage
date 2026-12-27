@@ -1136,10 +1136,8 @@ typedef struct DatumStreamBlockRead
 
 	uint8	   *rle_compress_beginp;
 	uint8	   *rle_repeatcountsp;
-	uint8	   *rle_repeatcounts_endp;	/* end of the repeat-counts section */
 	uint8	   *delta_beginp;
 	uint8	   *delta_deltasp;
-	uint8	   *delta_deltas_endp;		/* end of the deltas section */
 	Datum		delta_datum_p;
 
 	int32		rle_norepeats_null_bitmap_count;
@@ -1763,7 +1761,10 @@ DatumStreamBlockRead_AdvanceDenseDelta(DatumStreamBlockRead * dsr)
 	 * many bytes remain in the deltas section before decoding.
 	 */
 	{
-		int32		dremaining = (int32) (dsr->delta_deltas_endp - dsr->delta_deltasp);
+		/* end of the deltas section, computed from the block layout */
+		uint8	   *deltas_endp = dsr->delta_beginp +
+			DatumStreamBitMapRead_Size(&dsr->delta_bitmap) + dsr->deltas_size;
+		int32		dremaining = (int32) (deltas_endp - dsr->delta_deltasp);
 		int32		dneeded;
 
 		if (dremaining < 1)
@@ -2020,7 +2021,11 @@ DatumStreamBlockRead_AdvanceDense(DatumStreamBlockRead * dsr)
 			 * before decoding.
 			 */
 			{
-				int32		rremaining = (int32) (dsr->rle_repeatcounts_endp - dsr->rle_repeatcountsp);
+				/* end of the repeat-counts section, from the block layout */
+				uint8	   *repeatcounts_endp = dsr->rle_compress_beginp +
+					DatumStreamBitMapRead_Size(&dsr->rle_compress_bitmap) +
+					dsr->rle_repeatcounts_size;
+				int32		rremaining = (int32) (repeatcounts_endp - dsr->rle_repeatcountsp);
 				int32		rneeded;
 
 				if (rremaining < 1)

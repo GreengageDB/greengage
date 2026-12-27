@@ -650,10 +650,8 @@ DatumStreamBlockRead_ResetDense(DatumStreamBlockRead * dsr)
 	dsr->datum_afterp = NULL;
 	dsr->rle_compress_beginp = NULL;
 	dsr->rle_repeatcountsp = NULL;
-	dsr->rle_repeatcounts_endp = NULL;
 	dsr->delta_beginp = NULL;
 	dsr->delta_deltasp = NULL;
-	dsr->delta_deltas_endp = NULL;
 	*(Datum *) &dsr->delta_datum_p = 0;
 
 	dsr->buffer_beginp = NULL;
@@ -943,7 +941,6 @@ DatumStreamBlockRead_GetReadyDense(
 		dsr->rle_repeatcountsp = p;
 
 		p += dsr->rle_repeatcounts_size;
-		dsr->rle_repeatcounts_endp = p;
 
 		if (p > buffer_endp)
 			ereport(ERROR,
@@ -1050,7 +1047,6 @@ DatumStreamBlockRead_GetReadyDense(
 		 */
 		dsr->delta_deltasp = p;
 		p += dsr->deltas_size;
-		dsr->delta_deltas_endp = p;
 
 		if (p > buffer_endp)
 			ereport(ERROR,
