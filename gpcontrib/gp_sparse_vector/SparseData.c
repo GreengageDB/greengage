@@ -226,6 +226,95 @@ SparseData arr_to_sdata(char *array, size_t width, Oid type_of_data, int count) 
 }
 
 /*------------------------------------------------------------------------------
+ * Check that the counts and lengths in a SparseData are consistent before
+ * walking it: the values array must hold exactly one float8 per unique
+ * value, and the run lengths in the RLE index must decode to exactly
+ * total_value_count values.  The decompressors expand the values array and
+ * walk the index by these counts, so a SparseData that does not satisfy
+ * them is corrupt.
+ *
+ * Called at the binary receive boundary and at the head of the
+ * decompressors, so that vectors stored before the receive-time validation
+ * existed, or produced by a constructor bug, are rejected at read time as
+ * well.
+ *------------------------------------------------------------------------------
+ */
+void
+svec_check_counts(SparseData sdata)
+{
+	char	   *iptr;
+	int64		run_total = 0;
+	int			remaining;
+	int			i;
+
+	if (sdata->type_of_data != FLOAT8OID)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+				 errmsg("svec binary representation has invalid data type %u",
+						sdata->type_of_data)));
+
+	if (sdata->unique_value_count < 0 || sdata->total_value_count < 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+				 errmsg("svec binary representation has negative counts")));
+
+	if (sdata->vals->len !=
+		(int64) sdata->unique_value_count * (int64) sizeof(float8))
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+				 errmsg("svec values length does not match unique value count")));
+
+	iptr = sdata->index->data;
+	remaining = sdata->index->len;
+	for (i = 0; i < sdata->unique_value_count; i++)
+	{
+		int			entry_size;
+		int64		run_length;
+
+		if (remaining < 1)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+					 errmsg("svec run-length index is shorter than the unique value count")));
+
+		entry_size = int8compstoragesize(iptr);
+		if (entry_size != 1 && entry_size != 3 &&
+			entry_size != 5 && entry_size != 9)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+					 errmsg("svec run-length index has an invalid entry size %d",
+							entry_size)));
+		if (entry_size > remaining)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+					 errmsg("svec run-length entry runs past the end of the index")));
+
+		run_length = compword_to_int8(iptr);
+		if (run_length <= 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+					 errmsg("svec run-length index has a non-positive run length")));
+
+		if (run_length > sdata->total_value_count - run_total)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+					 errmsg("svec run lengths do not add up to the total value count")));
+
+		run_total += run_length;
+		iptr += entry_size;
+		remaining -= entry_size;
+	}
+
+	if (remaining != 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+				 errmsg("svec run-length index has trailing bytes")));
+	if (run_total != sdata->total_value_count)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+				 errmsg("svec run lengths do not add up to the total value count")));
+}
+
+/*------------------------------------------------------------------------------
  * Convert a SparseData compressed structure to a float8[]
  *------------------------------------------------------------------------------
  */
@@ -240,6 +329,8 @@ double *sdata_to_float8arr(SparseData sdata) {
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("data type of SparseData is not FLOAT64")));
 	}
+
+	svec_check_counts(sdata);
 
 	array = (double *) palloc(sizeof(double) * sdata->total_value_count);
 	iptr = sdata->index->data;
@@ -265,7 +356,11 @@ double *sdata_to_float8arr(SparseData sdata) {
 int64 *sdata_index_to_int64arr(SparseData sdata)
 {
 	char *iptr;
-	int64 *array_ix = (int64 *)palloc(
+	int64 *array_ix;
+
+	svec_check_counts(sdata);
+
+	array_ix = (int64 *)palloc(
 			sizeof(int64)*(sdata->unique_value_count));
 
 	iptr = sdata->index->data;
