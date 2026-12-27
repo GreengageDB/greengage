@@ -161,21 +161,31 @@ RecvTupleChunk(MotionConn *conn, ChunkTransportState *transportStates)
 		}
 
 
-		/* Reject chunks whose header claims more bytes than the packet holds. */
-		if (tcSize >= conn->msgSize)
+		/*
+		 * we only check for interrupts here when we don't have a guaranteed
+		 * full-message
+		 */
+		if (Gp_interconnect_type == INTERCONNECT_TYPE_TCP ||
+			Gp_interconnect_type == INTERCONNECT_TYPE_PROXY)
 		{
-			if (Gp_interconnect_type == INTERCONNECT_TYPE_TCP ||
-				Gp_interconnect_type == INTERCONNECT_TYPE_PROXY)
+			if (tcSize >= conn->msgSize)
+			{
+				/*
+				 * see MPP-720: it is possible that our message got messed up
+				 * by a cancellation ?
+				 */
 				ML_CHECK_FOR_INTERRUPTS(transportStates->teardownActive);
 
-			logChunkParseDetails(conn, transportStates->sliceTable->ic_instance_id);
+				logChunkParseDetails(conn, transportStates->sliceTable->ic_instance_id);
 
-			ereport(ERROR,
-					(errcode(ERRCODE_GP_INTERCONNECTION_ERROR),
-					 errmsg("interconnect error parsing message"),
-					 errdetail("tcSize %d >= conn->msgSize %d",
-							   tcSize, conn->msgSize)));
+				ereport(ERROR,
+						(errcode(ERRCODE_GP_INTERCONNECTION_ERROR),
+						 errmsg("interconnect error parsing message"),
+						 errdetail("tcSize %d >= conn->msgSize %d",
+								   tcSize, conn->msgSize)));
+			}
 		}
+		Assert(tcSize < conn->msgSize);
 
 		/*
 		 * We store the data inplace, and handle any necessary copying later
