@@ -61,10 +61,10 @@ CLogicalDynamicForeignGet::CLogicalDynamicForeignGet(
 
 
 	: CLogicalDynamicGetBase(mp, pnameAlias, ptabdesc, ulPartIndex,
-							 pdrgpcrOutput, pdrgpdrgpcrPart, partition_mdids),
+							 pdrgpcrOutput, pdrgpdrgpcrPart, partition_mdids,
+							 selected_parts),
 	  m_foreign_server_oid(foreign_server_oid),
 	  m_exec_location(exec_location),
-	  m_selected_parts(selected_parts),
 	  m_partition_cnstrs_disj(partition_cnstrs_disj),
 	  m_static_pruned(static_pruned)
 {
@@ -143,7 +143,6 @@ CLogicalDynamicForeignGet::PopCopyWithRemappedColumns(
 CLogicalDynamicForeignGet::~CLogicalDynamicForeignGet()
 {
 	CRefCount::SafeRelease(m_partition_cnstrs_disj);
-	CRefCount::SafeRelease(m_selected_parts);
 }
 
 //---------------------------------------------------------------------------

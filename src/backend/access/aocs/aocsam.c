@@ -3086,6 +3086,32 @@ aocs_addcol_emptyvpe(Relation rel,
 }
 
 /*
+ * Placeholder writers and uniqueness checks must agree on a column even as
+ * inserts change the segment file sizes.  Pick the first live column with
+ * physical entries for all rows, including rows predating an ADD COLUMN.
+ */
+int
+aocs_unique_check_column(Relation rel)
+{
+	TupleDesc	desc = RelationGetDescr(rel);
+	bool	   *incomplete = ExistValidLastrownums(RelationGetRelid(rel), desc->natts);
+	int			colno;
+
+	for (colno = 0; colno < desc->natts; colno++)
+	{
+		if (!TupleDescAttr(desc, colno)->attisdropped && !incomplete[colno])
+			break;
+	}
+	pfree(incomplete);
+
+	if (colno == desc->natts)
+		elog(ERROR, "no complete column for uniqueness checks on relation \"%s\"",
+			 RelationGetRelationName(rel));
+
+	return colno;
+}
+
+/*
  * Choose the anchor column that has the smallest segfile size so as to
  * minimize disk I/O in subsequent varblock header scan. The natts arg
  * includes only existing columns and not the ones being added. Once

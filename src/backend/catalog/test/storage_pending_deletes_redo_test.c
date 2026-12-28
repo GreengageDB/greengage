@@ -117,6 +117,7 @@ __wrap_DropRelationFiles(RelFileNodePendingDelete *delrels,
 		case 13:
 		case 18:
 		case 19:
+		case 20:
 			{
 				assert_int_equal(ndelrels, 1);
 				assert_true(isRedo);
@@ -1094,6 +1095,36 @@ test_19(void **state)
 	assert_int_equal(XLogInsert_call_count, 0);
 }
 
+/*
+ * Scenario:
+ * add single pending delete node for xid 512
+ * and remove pending deletes for xid 256, whose first byte is zero too
+ * and then drop files: those of xid 512 are dropped.
+ */
+static void
+test_20(void **state)
+{
+	setup(20);
+	ShmemVariableCache->oldestXid = (TransactionId) 1;
+
+	PendingRelXactDelete pd =
+	{
+		.xid = (TransactionId) 512,
+		.relnode.isTempRelation = false,
+		.relnode.node.spcNode = TEST_TABLESPACE_OID1,
+		.relnode.node.dbNode = TEST_DB_OID1,
+		.relnode.node.relNode = TEST_REL_OID1
+	};
+
+	PdlRedoAdd(&pd);
+
+	PdlRedoRemoveTree((TransactionId) 256, NULL, 0);
+
+	PdlRedoDropFiles();
+
+	assert_int_equal(DropRelationFiles_call_count, 1);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1117,7 +1148,8 @@ main(int argc, char *argv[])
 		unit_test(test_16),
 		unit_test(test_17),
 		unit_test(test_18),
-		unit_test(test_19)
+		unit_test(test_19),
+		unit_test(test_20)
 	};
 
 	MemoryContextInit();

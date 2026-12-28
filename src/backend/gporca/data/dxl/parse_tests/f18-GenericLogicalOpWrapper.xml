@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A literal generic wrapper element: "LogicalOp" is the dispatcher
+     placeholder, not a concrete operator, and must be rejected with
+     ExmiDXLUnexpectedTag instead of recursing the dispatcher. -->
+<dxl:DXLMessage xmlns:dxl="http://greengagedb.org/dxl/2010/12/">
+  <dxl:Plan Id="0" SpaceSize="0">
+    <dxl:LogicalOp>
+      <dxl:LogicalOp/>
+    </dxl:LogicalOp>
+  </dxl:Plan>
+</dxl:DXLMessage>

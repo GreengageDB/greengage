@@ -156,6 +156,17 @@ extern TupleHashTable BuildTupleHashTableExt(PlanState *parent,
 											 MemoryContext metacxt,
 											 MemoryContext tablecxt,
 											 MemoryContext tempcxt, bool use_variable_hash_iv);
+extern TupleHashTable BuildTupleHashTableWithBucketContext(PlanState *parent,
+														   TupleDesc inputDesc,
+														   int numCols, AttrNumber *keyColIdx,
+														   const Oid *eqfuncoids,
+														   FmgrInfo *hashfunctions,
+														   Oid *collations,
+														   long nbuckets, Size additionalsize,
+														   MemoryContext metacxt,
+														   MemoryContext bucketcxt,
+														   MemoryContext tablecxt,
+														   MemoryContext tempcxt, bool use_variable_hash_iv);
 extern TupleHashEntry LookupTupleHashEntry(TupleHashTable hashtable,
 										   TupleTableSlot *slot,
 										   bool *isnew, uint32 *hash);
@@ -169,6 +180,46 @@ extern TupleHashEntry FindTupleHashEntry(TupleHashTable hashtable,
 										 ExprState *eqcomp,
 										 FmgrInfo *hashfunctions);
 extern void ResetTupleHashTable(TupleHashTable hashtable);
+extern bool TupleHashTableHasGrown(TupleHashTable hashtable);
+extern void RebuildTupleHashTableBuckets(TupleHashTable hashtable,
+										 MemoryContext bucketcxt);
+
+#ifndef FRONTEND
+/*
+ * Return size of the hash bucket. Useful for estimating memory usage.
+ */
+static inline size_t
+TupleHashEntrySize(void)
+{
+	return sizeof(TupleHashEntryData);
+}
+
+/*
+ * Return tuple from hash entry.
+ */
+static inline MinimalTuple
+TupleHashEntryGetTuple(TupleHashEntry entry)
+{
+	return entry->firstTuple;
+}
+
+/*
+ * Get a pointer into the additional space allocated for this entry. The
+ * memory will be maxaligned and zeroed.
+ *
+ * The amount of space available is the additionalsize requested in the call
+ * to BuildTupleHashTable(). If additionalsize was specified as zero, return
+ * NULL.
+ */
+static inline void *
+TupleHashEntryGetAdditional(TupleHashTable hashtable, TupleHashEntry entry)
+{
+	if (hashtable->additionalsize > 0)
+		return (char *) entry->firstTuple - hashtable->additionalsize;
+	else
+		return NULL;
+}
+#endif
 
 /*
  * prototypes from functions in execJunk.c

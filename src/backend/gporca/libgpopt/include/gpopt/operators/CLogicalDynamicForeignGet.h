@@ -31,8 +31,6 @@ private:
 
 	IMDRelation::Ereldistrpolicy m_exec_location;
 
-	CBitSet *m_selected_parts{nullptr};
-
 	// Disjunction of selected child partition's constraints after static pruning
 	CConstraint *m_partition_cnstrs_disj{nullptr};
 
@@ -104,12 +102,6 @@ public:
 	DistributionType() const
 	{
 		return m_exec_location;
-	}
-
-	CBitSet *
-	GetSelectedParts() const
-	{
-		return m_selected_parts;
 	}
 
 	//-------------------------------------------------------------------------------------

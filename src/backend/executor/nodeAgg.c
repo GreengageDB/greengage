@@ -428,7 +428,8 @@ static void find_cols(AggState *aggstate, Bitmapset **aggregated,
 					  Bitmapset **unaggregated);
 static bool find_cols_walker(Node *node, FindColsContext *context);
 static void build_hash_tables(AggState *aggstate);
-static void build_hash_table(AggState *aggstate, int setno, long nbuckets);
+static void build_hash_table(AggState *aggstate, int setno, long nbuckets,
+							 MemoryContext bucketcxt);
 static void hashagg_recompile_expressions(AggState *aggstate, bool minslot,
 										  bool nullcheck);
 static long hash_choose_num_buckets(double hashentrysize,
@@ -1517,10 +1518,13 @@ find_cols_walker(Node *node, FindColsContext *context)
  * The contents of the hash tables always live in the hashcontext's per-tuple
  * memory context (there is only one of these for all tables together, since
  * they are all reset at the same time).
+ * All bucket arrays share a child of the metadata context so spill replay
+ * can reclaim their memory without rebuilding the comparison expressions.
  */
 static void
 build_hash_tables(AggState *aggstate)
 {
+	MemoryContext bucketcxt = NULL;
 	int				setno;
 
 	for (setno = 0; setno < aggstate->num_hashes; ++setno)
@@ -1531,6 +1535,7 @@ build_hash_tables(AggState *aggstate)
 
 		if (perhash->hashtable != NULL)
 		{
+			bucketcxt = perhash->hashtable->hashtab->ctx;
 			ResetTupleHashTable(perhash->hashtable);
 			continue;
 		}
@@ -1543,7 +1548,11 @@ build_hash_tables(AggState *aggstate)
 		nbuckets = hash_choose_num_buckets(
 			aggstate->hashentrysize, perhash->aggnode->numGroups, memory);
 
-		build_hash_table(aggstate, setno, nbuckets);
+		if (bucketcxt == NULL)
+			bucketcxt = AllocSetContextCreate(aggstate->hash_metacxt,
+											  "HashAgg buckets",
+											  ALLOCSET_START_SMALL_SIZES);
+		build_hash_table(aggstate, setno, nbuckets, bucketcxt);
 
 		/* initialize some statistic info of hash table */
 		perhash->num_output_groups = 0;
@@ -1563,7 +1572,8 @@ build_hash_tables(AggState *aggstate)
  * Build a single hashtable for this grouping set.
  */
 static void
-build_hash_table(AggState *aggstate, int setno, long nbuckets)
+build_hash_table(AggState *aggstate, int setno, long nbuckets,
+				 MemoryContext bucketcxt)
 {
 	AggStatePerHash perhash = &aggstate->perhash[setno];
 	MemoryContext	metacxt = aggstate->hash_metacxt;
@@ -1582,7 +1592,7 @@ build_hash_table(AggState *aggstate, int setno, long nbuckets)
 	 */
 	additionalsize = aggstate->numtrans * sizeof(AggStatePerGroupData);
 
-	perhash->hashtable = BuildTupleHashTableExt(
+	perhash->hashtable = BuildTupleHashTableWithBucketContext(
 		&aggstate->ss.ps,
 		perhash->hashslot->tts_tupleDescriptor,
 		perhash->numCols,
@@ -1593,6 +1603,7 @@ build_hash_table(AggState *aggstate, int setno, long nbuckets)
 		nbuckets,
 		additionalsize,
 		metacxt,
+		bucketcxt,
 		hashcxt,
 		tmpcxt,
 		DO_AGGSPLIT_SKIPFINAL(aggstate->aggsplit));
@@ -1775,7 +1786,7 @@ hash_agg_entry_size(int numTrans, Size tupleWidth, Size transitionSpace)
 		transitionChunkSize = 0;
 
 	return
-		sizeof(TupleHashEntryData) +
+		TupleHashEntrySize() +
 		tupleChunkSize +
 		pergroupChunkSize +
 		transitionChunkSize;
@@ -2063,7 +2074,7 @@ hash_agg_update_metrics(AggState *aggstate, bool from_tape, int npartitions)
 	if (aggstate->hash_ngroups_current > 0)
 	{
 		aggstate->hashentrysize =
-			sizeof(TupleHashEntryData) +
+			TupleHashEntrySize() +
 			(hashkey_mem / (double) aggstate->hash_ngroups_current);
 	}
 
@@ -2208,11 +2219,7 @@ initialize_hash_entry(AggState *aggstate, TupleHashTable hashtable,
 	if (aggstate->numtrans == 0)
 		return;
 
-	pergroup = (AggStatePerGroup)
-		MemoryContextAlloc(hashtable->tablecxt,
-						   sizeof(AggStatePerGroupData) * aggstate->numtrans);
-
-	entry->additional = pergroup;
+	pergroup = (AggStatePerGroup) TupleHashEntryGetAdditional(hashtable, entry);
 
 	/*
 	 * Initialize aggregates for new tuple group, lookup_hash_entries()
@@ -2286,7 +2293,7 @@ lookup_hash_entries(AggState *aggstate)
 					hash_agg_enter_spill_mode(aggstate);
 #endif
 
-			pergroup[setno] = entry->additional;
+			pergroup[setno] = TupleHashEntryGetAdditional(hashtable, entry);
 		}
 		else if (!aggstate->streaming)
 		{
@@ -2771,6 +2778,56 @@ agg_fill_hash_table(AggState *aggstate)
 }
 
 /*
+ * Clear the buckets for the next spill batch. Keep grown tables when there
+ * is room for the batch's groups, so replay can reuse their capacity.
+ */
+static void
+hashagg_reset_buckets(AggState *aggstate, const HashAggBatch *batch)
+{
+	MemoryContext bucketcxt = NULL;
+
+	for (int setno = 0; setno < aggstate->num_hashes; setno++)
+	{
+		TupleHashTable hashtable = aggstate->perhash[setno].hashtable;
+
+		if (TupleHashTableHasGrown(hashtable))
+		{
+			double		ngroups = Max(1.0, Min(batch->input_card, batch->input_tuples));
+			double		group_mem;
+			Size		meta_mem;
+			Size		hashkey_mem;
+
+			/*
+			 * Account for buckets across all grouping sets in meta_mem. Use
+			 * the non-bucket part of the entry estimate for new groups and
+			 * leave room for the group context's retained block.
+			 */
+			meta_mem = MemoryContextMemAllocated(aggstate->hash_metacxt, true);
+			hashkey_mem = MemoryContextMemAllocated(aggstate->hashcontext->ecxt_per_tuple_memory,
+															   true);
+			group_mem = ngroups * (aggstate->hashentrysize - sizeof(TupleHashEntryData));
+
+			if (meta_mem + hashkey_mem + group_mem <= aggstate->hash_mem_limit)
+				break;
+
+			bucketcxt = hashtable->hashtab->ctx;
+			MemoryContextReset(bucketcxt);
+			break;
+		}
+	}
+
+	for (int setno = 0; setno < aggstate->num_hashes; setno++)
+	{
+		TupleHashTable hashtable = aggstate->perhash[setno].hashtable;
+
+		if (bucketcxt != NULL)
+			RebuildTupleHashTableBuckets(hashtable, bucketcxt);
+		else
+			ResetTupleHashTable(hashtable);
+	}
+}
+
+/*
  * If any data was spilled during hash aggregation, reset the hash table and
  * reprocess one batch of spilled data. After reprocessing a batch, the hash
  * table will again contain data, ready to be consumed by
@@ -2811,10 +2868,9 @@ agg_refill_hash_table(AggState *aggstate)
 	MemSet(aggstate->hash_pergroup, 0,
 		   sizeof(AggStatePerGroup) * aggstate->num_hashes);
 
-	/* free memory and reset hash tables */
+	/* Release the previous groups. */
 	ReScanExprContext(aggstate->hashcontext);
-	for (int setno = 0; setno < aggstate->num_hashes; setno++)
-		ResetTupleHashTable(aggstate->perhash[setno].hashtable);
+	hashagg_reset_buckets(aggstate, batch);
 
 	aggstate->hash_ngroups_current = 0;
 
@@ -2847,6 +2903,7 @@ agg_refill_hash_table(AggState *aggstate)
 	{
 		TupleTableSlot *spillslot = aggstate->hash_spill_rslot;
 		TupleTableSlot *hashslot = perhash->hashslot;
+		TupleHashTable hashtable = perhash->hashtable;
 		TupleHashEntry entry;
 		MinimalTuple tuple;
 		uint32		hash;
@@ -2865,14 +2922,14 @@ agg_refill_hash_table(AggState *aggstate)
 		prepare_hash_slot(perhash,
 						  aggstate->tmpcontext->ecxt_outertuple,
 						  hashslot);
-		entry = LookupTupleHashEntryHash(
-										 perhash->hashtable, hashslot, p_isnew, hash);
+		entry = LookupTupleHashEntryHash(hashtable, hashslot,
+										 p_isnew, hash);
 
 		if (entry != NULL)
 		{
 			if (isnew)
-				initialize_hash_entry(aggstate, perhash->hashtable, entry);
-			aggstate->hash_pergroup[batch->setno] = entry->additional;
+				initialize_hash_entry(aggstate, hashtable, entry);
+			aggstate->hash_pergroup[batch->setno] = TupleHashEntryGetAdditional(hashtable, entry);
 			advance_aggregates(aggstate);
 		}
 		else
@@ -3002,7 +3059,7 @@ agg_retrieve_hash_table_in_memory(AggState *aggstate)
 	ExprContext *econtext;
 	AggStatePerAgg peragg;
 	AggStatePerGroup pergroup;
-	TupleHashEntryData *entry;
+	TupleHashEntry entry;
 	TupleTableSlot *firstSlot;
 	TupleTableSlot *result;
 	AggStatePerHash perhash;
@@ -3029,6 +3086,7 @@ agg_retrieve_hash_table_in_memory(AggState *aggstate)
 	for (;;)
 	{
 		TupleTableSlot *hashslot = perhash->hashslot;
+		TupleHashTable hashtable = perhash->hashtable;
 		int			i;
 
 		CHECK_FOR_INTERRUPTS();
@@ -3036,7 +3094,7 @@ agg_retrieve_hash_table_in_memory(AggState *aggstate)
 		/*
 		 * Find the next entry in the hash table
 		 */
-		entry = ScanTupleHashTable(perhash->hashtable, &perhash->hashiter);
+		entry = ScanTupleHashTable(hashtable, &perhash->hashiter);
 		if (entry == NULL)
 		{
 			int			nextset = aggstate->current_set + 1;
@@ -3076,7 +3134,7 @@ agg_retrieve_hash_table_in_memory(AggState *aggstate)
 		 * Transform representative tuple back into one with the right
 		 * columns.
 		 */
-		ExecStoreMinimalTuple(entry->firstTuple, hashslot, false);
+		ExecStoreMinimalTuple(TupleHashEntryGetTuple(entry), hashslot, false);
 		slot_getallattrs(hashslot);
 
 		ExecClearTuple(firstSlot);
@@ -3092,7 +3150,7 @@ agg_retrieve_hash_table_in_memory(AggState *aggstate)
 		}
 		ExecStoreVirtualTuple(firstSlot);
 
-		pergroup = (AggStatePerGroup) entry->additional;
+		pergroup = (AggStatePerGroup) TupleHashEntryGetAdditional(hashtable, entry);
 
 		/*
 		 * Use the representative input tuple for any references to
@@ -3919,52 +3977,6 @@ ExecInitAgg(Agg *node, EState *estate, int eflags)
 	}
 
 	/*
-	 * Hashing can only appear in the initial phase.
-	 */
-	if (use_hashing)
-	{
-		Plan   *outerplan = outerPlan(node);
-		uint64	totalGroups = 0;
-		int 	i;
-
-		aggstate->hash_metacxt = AllocSetContextCreate(aggstate->ss.ps.state->es_query_cxt,
-													   "HashAgg meta context",
-													   ALLOCSET_DEFAULT_SIZES);
-		aggstate->hash_spill_rslot = ExecInitExtraTupleSlot(estate, scanDesc,
-															&TTSOpsMinimalTuple);
-		aggstate->hash_spill_wslot = ExecInitExtraTupleSlot(estate, scanDesc,
-															&TTSOpsVirtual);
-
-		/* this is an array of pointers, not structures */
-		aggstate->hash_pergroup = pergroups;
-
-		aggstate->hashentrysize = hash_agg_entry_size(
-			aggstate->numtrans, outerplan->plan_width, 0);
-
-		/*
-		 * Consider all of the grouping sets together when setting the limits
-		 * and estimating the number of partitions. This can be inaccurate
-		 * when there is more than one grouping set, but should still be
-		 * reasonable.
-		 */
-		for (i = 0; i < aggstate->num_hashes; i++)
-			totalGroups += aggstate->perhash[i].aggnode->numGroups;
-
-		aggstate->hash_mem_limit =
-				hash_agg_set_limits2(aggstate, aggstate->hashentrysize, totalGroups, 0,
-									PlanStateOperatorMemKB((PlanState *) aggstate) * 1024,
-									&aggstate->hash_ngroups_limit,
-									&aggstate->hash_planned_partitions);
-		find_hash_columns(aggstate);
-
-		/* Skip massive memory allocation if we are just doing EXPLAIN */
-		if (!(eflags & EXEC_FLAG_EXPLAIN_ONLY))
-			build_hash_tables(aggstate);
-
-		aggstate->table_filled = false;
-	}
-
-	/*
 	 * Initialize current phase-dependent values to initial phase. The initial
 	 * phase is 1 (first sort pass) for all strategies that use sorting (if
 	 * hashing is being done too, then phase 0 is processed last); but if only
@@ -4317,6 +4329,52 @@ ExecInitAgg(Agg *node, EState *estate, int eflags)
 
 	/* MPP */
 	aggstate->AggExprId_AttrNum = node->agg_expr_id;
+
+	/*
+	 * Hashing can only appear in the initial phase.
+	 */
+	if (use_hashing)
+	{
+		Plan   *outerplan = outerPlan(node);
+		uint64	totalGroups = 0;
+		int 	i;
+
+		aggstate->hash_metacxt = AllocSetContextCreate(aggstate->ss.ps.state->es_query_cxt,
+													   "HashAgg meta context",
+													   ALLOCSET_DEFAULT_SIZES);
+		aggstate->hash_spill_rslot = ExecInitExtraTupleSlot(estate, scanDesc,
+															&TTSOpsMinimalTuple);
+		aggstate->hash_spill_wslot = ExecInitExtraTupleSlot(estate, scanDesc,
+															&TTSOpsVirtual);
+
+		/* this is an array of pointers, not structures */
+		aggstate->hash_pergroup = pergroups;
+
+		aggstate->hashentrysize = hash_agg_entry_size(
+			aggstate->numtrans, outerplan->plan_width, 0);
+
+		/*
+		 * Consider all of the grouping sets together when setting the limits
+		 * and estimating the number of partitions. This can be inaccurate
+		 * when there is more than one grouping set, but should still be
+		 * reasonable.
+		 */
+		for (i = 0; i < aggstate->num_hashes; i++)
+			totalGroups += aggstate->perhash[i].aggnode->numGroups;
+
+		aggstate->hash_mem_limit =
+				hash_agg_set_limits2(aggstate, aggstate->hashentrysize, totalGroups, 0,
+									PlanStateOperatorMemKB((PlanState *) aggstate) * 1024,
+									&aggstate->hash_ngroups_limit,
+									&aggstate->hash_planned_partitions);
+		find_hash_columns(aggstate);
+
+		/* Skip massive memory allocation if we are just doing EXPLAIN */
+		if (!(eflags & EXEC_FLAG_EXPLAIN_ONLY))
+			build_hash_tables(aggstate);
+
+		aggstate->table_filled = false;
+	}
 
 	/*
 	 * Build expressions doing all the transition work at once. We build a

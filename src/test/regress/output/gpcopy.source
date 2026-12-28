@@ -1744,3 +1744,68 @@ COPY 1
 DROP TABLE replicated_issue_14126;
 DROP TABLE
 \set QUIET on
+-- Test error handling of COPY (query) TO when the query runs another COPY.
+-- The inner COPY has finished by the time the error is raised.
+CREATE FUNCTION nested_copy_then_error() RETURNS int AS $$
+BEGIN
+    EXECUTE 'COPY (SELECT 1) TO ''/dev/null''';
+    RAISE EXCEPTION 'error after nested copy';
+END $$ LANGUAGE plpgsql VOLATILE;
+COPY (SELECT nested_copy_then_error()) TO '/dev/null';
+ERROR:  error after nested copy
+CONTEXT:  PL/pgSQL function nested_copy_then_error() line 4 at RAISE
+-- The inner COPY fails and its error is trapped before the error is raised.
+CREATE FUNCTION nested_copy_fail_then_error() RETURNS int AS $$
+BEGIN
+    BEGIN
+        EXECUTE 'COPY (SELECT 1/0) TO ''/dev/null''';
+    EXCEPTION WHEN division_by_zero THEN
+        NULL;
+    END;
+    RAISE EXCEPTION 'error after failed nested copy';
+END $$ LANGUAGE plpgsql VOLATILE;
+COPY (SELECT nested_copy_fail_then_error()) TO '/dev/null';
+ERROR:  error after failed nested copy
+CONTEXT:  PL/pgSQL function nested_copy_fail_then_error() line 8 at RAISE
+DROP FUNCTION nested_copy_then_error();
+DROP FUNCTION nested_copy_fail_then_error();
+-- Test error handling of COPY (query) TO when the query is rejected before
+-- its executor state is built.
+CREATE TABLE copy_query_read_only (a int) DISTRIBUTED BY (a);
+BEGIN READ ONLY;
+COPY (INSERT INTO copy_query_read_only VALUES (1) RETURNING *) TO STDOUT;
+ERROR:  cannot execute INSERT in a read-only transaction
+ROLLBACK;
+DROP TABLE copy_query_read_only;
+-- Test error handling of COPY (query) TO when the output file cannot be
+-- opened after the query has been dispatched.
+CREATE TABLE copy_query_bad_file (a int) DISTRIBUTED BY (a);
+INSERT INTO copy_query_bad_file SELECT generate_series(1, 10);
+COPY (SELECT * FROM copy_query_bad_file) TO '/nonexistent/x';
+ERROR:  could not open file "/nonexistent/x" for writing: No such file or directory
+HINT:  COPY TO instructs the PostgreSQL server process to write a file. You may want a client-side facility such as psql's \copy.
+DROP TABLE copy_query_bad_file;
+-- Test that COPY dispatches its own statement when its planning runs another
+-- COPY. The function is mislabeled as immutable to be evaluated at planning.
+CREATE TABLE copy_nested_planning (a int) DISTRIBUTED BY (a);
+CREATE FUNCTION nested_copy_volatile() RETURNS int AS $$
+BEGIN
+    EXECUTE 'COPY (SELECT 1) TO ''/dev/null''';
+    RETURN 1;
+END $$ LANGUAGE plpgsql VOLATILE;
+CREATE FUNCTION nested_copy_immutable() RETURNS int AS $$
+BEGIN
+    RETURN nested_copy_volatile();
+END $$ LANGUAGE plpgsql IMMUTABLE;
+COPY copy_nested_planning FROM STDIN WHERE a = nested_copy_immutable();
+SELECT * FROM copy_nested_planning;
+ a 
+---
+ 1
+(1 row)
+
+COPY (SELECT * FROM copy_nested_planning WHERE a = nested_copy_immutable())
+    TO PROGRAM 'cat > /dev/null # <SEGID>' ON SEGMENT;
+DROP TABLE copy_nested_planning;
+DROP FUNCTION nested_copy_immutable();
+DROP FUNCTION nested_copy_volatile();
