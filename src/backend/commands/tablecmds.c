@@ -3773,6 +3773,13 @@ renameatt_internal(Oid myrelid,
 	renameatt_check(myrelid, RelationGetForm(targetrelation), recursing);
 
 	/*
+	 * Checked whether or not we recurse: without recursion the guard below
+	 * reads the catalogs, which lack another session's temporary children.
+	 */
+	tempcat_check_no_temp_dependents(RelationRelationId, myrelid,
+									 get_rel_name(myrelid));
+
+	/*
 	 * if the 'recurse' flag is set then we are supposed to rename this
 	 * attribute in all classes that inherit from 'relname' (as well as in
 	 * 'relname').
@@ -3786,10 +3793,6 @@ renameatt_internal(Oid myrelid,
 				   *child_numparents;
 		ListCell   *lo,
 				   *li;
-
-		if (!recursing)
-			tempcat_check_no_temp_dependents(RelationRelationId, myrelid,
-											 get_rel_name(myrelid));
 
 		/*
 		 * we need the number of parents for each child so that the recursive
@@ -3836,6 +3839,11 @@ renameatt_internal(Oid myrelid,
 	{
 		List	   *child_oids;
 		ListCell   *lo;
+
+		/* Typed tables depend on the type, not on the type's relation. */
+		tempcat_check_no_temp_dependents(TypeRelationId,
+										 targetrelation->rd_rel->reltype,
+										 format_type_be(targetrelation->rd_rel->reltype));
 
 		child_oids = find_typed_table_dependencies(targetrelation->rd_rel->reltype,
 												   RelationGetRelationName(targetrelation),
@@ -4009,16 +4017,15 @@ rename_constraint_internal(Oid myrelid,
 
 	if (myrelid && con->contype == CONSTRAINT_CHECK && !con->connoinherit)
 	{
+		tempcat_check_no_temp_dependents(RelationRelationId, myrelid,
+										 get_rel_name(myrelid));
+
 		if (recurse)
 		{
 			List	   *child_oids,
 					   *child_numparents;
 			ListCell   *lo,
 					   *li;
-
-			if (!recursing)
-				tempcat_check_no_temp_dependents(RelationRelationId, myrelid,
-												 get_rel_name(myrelid));
 
 			child_oids = find_all_inheritors(myrelid, AccessExclusiveLock,
 											 &child_numparents);
@@ -7235,6 +7242,9 @@ ATSimpleRecursion(List **wqueue, Relation rel,
 			/* find_all_inheritors already got lock */
 			childrel = relation_open(childrelid, NoLock);
 
+			tempcat_check_no_temp_dependents(RelationRelationId, childrelid,
+											 RelationGetRelationName(childrel));
+
 			/*
 			 * GPDB: for now we disallow setting reloptions of the entire partition
 			 * hierarchy, if some child tables have different access method than the
@@ -8226,10 +8236,9 @@ ATExecAddColumn(List **wqueue, AlteredTableInfo *tab, Relation rel,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
-	if (!recursing)
-		tempcat_check_no_temp_dependents(RelationRelationId,
-										 RelationGetRelid(rel),
-										 RelationGetRelationName(rel));
+	tempcat_check_no_temp_dependents(RelationRelationId,
+									 RelationGetRelid(rel),
+									 RelationGetRelationName(rel));
 
 	children = find_inheritance_children(RelationGetRelid(rel), lockmode);
 
@@ -9849,10 +9858,9 @@ ATExecDropColumn(List **wqueue, Relation rel, const char *colName,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
-	if (!recursing)
-		tempcat_check_no_temp_dependents(RelationRelationId,
-										 RelationGetRelid(rel),
-										 RelationGetRelationName(rel));
+	tempcat_check_no_temp_dependents(RelationRelationId,
+									 RelationGetRelid(rel),
+									 RelationGetRelationName(rel));
 
 	children = find_inheritance_children(RelationGetRelid(rel), lockmode);
 
@@ -10339,10 +10347,9 @@ ATAddCheckConstraint(List **wqueue, AlteredTableInfo *tab, Relation rel,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
-	if (!recursing)
-		tempcat_check_no_temp_dependents(RelationRelationId,
-										 RelationGetRelid(rel),
-										 RelationGetRelationName(rel));
+	tempcat_check_no_temp_dependents(RelationRelationId,
+									 RelationGetRelid(rel),
+									 RelationGetRelationName(rel));
 
 	children = find_inheritance_children(RelationGetRelid(rel), lockmode);
 
@@ -12255,6 +12262,9 @@ ATExecValidateConstraint(List **wqueue, Relation rel, char *constrName,
 				/* find_all_inheritors already got lock */
 				childrel = table_open(childoid, NoLock);
 
+				tempcat_check_no_temp_dependents(RelationRelationId, childoid,
+												 RelationGetRelationName(childrel));
+
 				BEGIN_TEMP_TABLE_SCOPE(tempcat_scope_for_rel(childrel));
 				ATExecValidateConstraint(wqueue, childrel, constrName, false,
 										 true, lockmode);
@@ -13104,10 +13114,9 @@ ATExecDropConstraint(Relation rel, const char *constrName,
 	 * routines, we have to do this one level of recursion at a time; we can't
 	 * use find_all_inheritors to do it in one pass.
 	 */
-	if (!recursing)
-		tempcat_check_no_temp_dependents(RelationRelationId,
-										 RelationGetRelid(rel),
-										 RelationGetRelationName(rel));
+	tempcat_check_no_temp_dependents(RelationRelationId,
+									 RelationGetRelid(rel),
+									 RelationGetRelationName(rel));
 
 	if (!is_no_inherit_constraint)
 		children = find_inheritance_children(RelationGetRelid(rel), lockmode);

@@ -273,12 +273,47 @@ $d$;
 1:SELECT tempcat_assert_blocked('ALTER TABLE dep_parent ADD COLUMN j int',
 	'temporary objects in other sessions depend on it');
 
+-- The recursion reaches the temporary child's parent through any number of
+-- permanent levels: every table the statement touches is checked, not only
+-- the one it names.
+1:CREATE TABLE dep_grand(i int);
+1:CREATE TABLE dep_mid() INHERITS (dep_grand);
+1:ALTER TABLE dep_grand ADD CONSTRAINT dep_grand_chk CHECK (i > 0) NOT VALID;
+2:CREATE TEMP TABLE dep_grandchild() INHERITS (dep_mid);
+1:SELECT tempcat_assert_blocked('ALTER TABLE dep_grand ADD COLUMN j int',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TABLE dep_grand RENAME i TO k',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TABLE dep_grand RENAME CONSTRAINT dep_grand_chk TO dep_grand_chk2',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TABLE dep_grand ALTER COLUMN i SET NOT NULL',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TABLE dep_grand ADD CONSTRAINT dep_grand_chk2 CHECK (i > 1)',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TABLE dep_grand DROP CONSTRAINT dep_grand_chk',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TABLE dep_grand VALIDATE CONSTRAINT dep_grand_chk',
+	'temporary objects in other sessions depend on it');
+2:INSERT INTO dep_grandchild VALUES (1);
+2:SELECT * FROM dep_grand;
+
+-- ONLY cannot skip the child either: its own check for children reads the
+-- catalogs, which lack the temporary table.
+1:CREATE TABLE dep_only(i int, CONSTRAINT dep_only_chk CHECK (i > 0));
+2:CREATE TEMP TABLE dep_only_ch() INHERITS (dep_only);
+1:SELECT tempcat_assert_blocked('ALTER TABLE ONLY dep_only RENAME i TO k',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TABLE ONLY dep_only RENAME CONSTRAINT dep_only_chk TO dep_only_chk2',
+	'temporary objects in other sessions depend on it');
+
 -- ALTER TYPE recursion over typed tables must not skip another session's
 -- temporary typed table either.
 1:CREATE TYPE dep_type AS (i int);
 1:CREATE TABLE dep_typed OF dep_type;
 2:CREATE TEMP TABLE dep_typed_temp OF dep_type;
 1:SELECT tempcat_assert_blocked('ALTER TYPE dep_type ADD ATTRIBUTE j int CASCADE',
+	'temporary objects in other sessions depend on it');
+1:SELECT tempcat_assert_blocked('ALTER TYPE dep_type RENAME ATTRIBUTE i TO j CASCADE',
 	'temporary objects in other sessions depend on it');
 
 -- GRANT on a temporary table records its shared dependency row in the
@@ -448,6 +483,9 @@ BEGIN
 		BEGIN
 			EXECUTE 'DROP TABLE dep_seqt'; /* part */
 			EXECUTE 'DROP TABLE dep_parent'; /* part */
+			EXECUTE 'DROP TABLE dep_mid'; /* part */
+			EXECUTE 'DROP TABLE dep_grand'; /* part */
+			EXECUTE 'DROP TABLE dep_only'; /* part */
 			EXECUTE 'DROP TYPE dep_type CASCADE'; /* part */
 			EXECUTE 'DROP TABLE dep_anlz'; /* part */
 			EXECUTE 'DROP TABLE dep_altv'; /* part */
