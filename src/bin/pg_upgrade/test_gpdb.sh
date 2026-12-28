@@ -369,6 +369,26 @@ diff_and_exit() {
 	export COORDINATOR_DATA_DIRECTORY="${NEW_DATADIR}/qddir/demoDataDir-1"
 	${NEW_BINDIR}/gpstart -a ${args}
 
+	if (( cross_version_upgrade && !smoketest && !perf_test )); then
+		# The view must now work with the built-in function. Remove it
+		# before taking the second dump so both snapshots match.
+		if ! "${NEW_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres <<-'SQL'
+			DO $$
+			BEGIN
+			    IF EXISTS (SELECT FROM pg_extension WHERE extname = 'gp_parallel_retrieve_cursor') THEN
+			        RAISE EXCEPTION 'gp_parallel_retrieve_cursor survived binary upgrade';
+			    END IF;
+			END;
+			$$;
+			SELECT count(*) FROM public.upgrade_cursor_endpoints;
+			DROP VIEW public.upgrade_cursor_endpoints;
+		SQL
+		then
+			${NEW_BINDIR}/gpstop -a
+			exit 1
+		fi
+	fi
+
 	local dump_path="$temp_root/dump2.sql"
 	local partitions_dump_path="$temp_root/dump_partitions2.sql"
 	local partitions_query=$(cat <<- EOF
@@ -610,6 +630,23 @@ main() {
 	)
 	echo -n 'Dumping database schema before upgrade... '
 	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" ""
+
+	if (( cross_version_upgrade && !smoketest && !perf_test )); then
+		# Install after the baseline dump because the extension becomes
+		# part of core in 7 and will intentionally disappear on upgrade.
+		"${OLD_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres <<-'SQL' || exit 1
+			CREATE EXTENSION IF NOT EXISTS gp_parallel_retrieve_cursor;
+			CREATE VIEW public.upgrade_cursor_endpoints AS
+			    SELECT sessionid FROM pg_catalog.gp_get_endpoints();
+		SQL
+
+		# Only binary upgrades should skip the extension.
+		"${NEW_BINDIR}/pg_dump" --schema-only -d postgres -f "$temp_root/cursor.sql" || exit 1
+		if ! grep -q '^CREATE EXTENSION IF NOT EXISTS gp_parallel_retrieve_cursor ' "$temp_root/cursor.sql"; then
+			echo "ERROR: ordinary pg_dump omitted gp_parallel_retrieve_cursor" >&2
+			exit 1
+		fi
+	fi
 	
 	${OLD_BINDIR}/gpstop -a
 	
