@@ -706,21 +706,13 @@ def MatchColumns(iterable, cols):
 
     # Yield items in which a match is found for the 'include' pattern.
     for item in iterable:
-        if 1:
-            #print "item\n%s\nitem" % item
-            ret = []
-            for s in item:
-                n = 1
-                out = []
-
-                for c in csv.reader(s, delimiter=csvDelimeter, quotechar='"'):
-                    if n in cols:
-                        out.append(c)
-                    n += 1
-                if len(out):
-                    #print out
+        ret = []
+        for s in item:
+            for row in csv.reader([s], delimiter=csvDelimeter, quotechar='"'):
+                out = [c for n, c in enumerate(row, start=1) if n in cols]
+                if out:
                     ret.append(csvDelimeter.join(out) + "\n")
-            yield ret
+        yield ret
 
 #-------------------------------- Slicing --------------------------------
 
@@ -772,10 +764,11 @@ def FirstNItems(iterable, n):
             print s,
     """
     def FNI(iterable, n):
-        source = iter(iterable)
-        while n > 0:
-            yield next(source)
+        for item in iterable:
+            yield item
             n -= 1
+            if n <= 0:
+                break
 
     if n is None:
         pass
@@ -853,10 +846,13 @@ def SkipNItems(iterable, n):
     def SNI(iterable, n):
         source = iter(iterable)
         while n > 0:
-            next(source)
+            try:
+                next(source)
+            except StopIteration:
+                return
             n -= 1
-        while True:
-            yield next(source)
+        for item in source:
+            yield item
 
     if n and n > 0:
         iterable = SNI(iterable, n)
