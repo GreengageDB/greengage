@@ -11,6 +11,12 @@
 
 #include "pg_upgrade.h"
 
+/*
+ * GPDB: the list of gp_merged_into_core_extensions of pg_dump.c as a list of
+ * SQL literals.  Keep both in sync.
+ */
+#define GP_MERGED_INTO_CORE_EXTENSIONS_SQL "'gp_parallel_retrieve_cursor'"
+
 #include "access/transam.h"
 #include "catalog/pg_language_d.h"
 
@@ -72,15 +78,30 @@ get_loadable_libraries(void)
 		 * plpython3. The target GP7 cluster is not expected to have the
 		 * library, so it's excluded from the check.
 		 */
+		/*
+		 * GPDB: functions of the extensions of Greengage 6 whose objects are
+		 * part of the core of Greengage 7 are not transferred by pg_dump (see
+		 * gp_merged_into_core_extensions in pg_dump.c), so their libraries
+		 * are not needed in the new cluster.  Only the member functions are
+		 * left out: a function of the user on the same library still needs it.
+		 */
 		ress[dbnum] = executeQueryOrDie(conn,
 										"SELECT DISTINCT probin "
-										"FROM pg_catalog.pg_proc "
+										"FROM pg_catalog.pg_proc p "
 										"WHERE prolang = %u AND "
 										"probin IS NOT NULL AND "
 										"probin != '$libdir/plpython2' "
-										"AND oid >= %u;",
+										"AND oid >= %u "
+										"AND NOT EXISTS (SELECT 1 "
+										"  FROM pg_catalog.pg_depend d "
+										"  JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid "
+										"  WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass "
+										"    AND d.objid = p.oid AND d.deptype = 'e' "
+										"    AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass "
+										"    AND e.extname IN (%s));",
 										ClanguageId,
-										FirstNormalObjectId);
+										FirstNormalObjectId,
+										GP_MERGED_INTO_CORE_EXTENSIONS_SQL);
 		totaltups += PQntuples(ress[dbnum]);
 
 		PQfinish(conn);

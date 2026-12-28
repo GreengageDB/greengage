@@ -2097,6 +2097,32 @@ selectDumpableAccessMethod(AccessMethodInfo *method, Archive *fout)
  * We dump all user-added extensions by default, or none of them if
  * include_everything is false (i.e., a --schema or --table switch was given).
  */
+/*
+ * GPDB: extensions of Greengage 6 whose objects are part of the core of
+ * Greengage 7 under the same names in pg_catalog.  In a binary upgrade from
+ * Greengage 6 they are not dumped at all, neither the extension nor its
+ * members: the objects already exist in the new cluster, and objects of the
+ * user that depend on them bind to the built-in ones by name (pg_dump prints
+ * pg_catalog names unqualified), and another extension that requires one of
+ * them is created without that requirement (see dumpExtension()).  pg_upgrade
+ * skips the check of their libraries accordingly (see get_loadable_libraries()).
+ */
+static const char *const gp_merged_into_core_extensions[] = {
+	"gp_parallel_retrieve_cursor",
+	NULL
+};
+
+static bool
+gp_extension_merged_into_core(const char *extname)
+{
+	const char *const *name;
+
+	for (name = gp_merged_into_core_extensions; *name != NULL; name++)
+		if (strcmp(*name, extname) == 0)
+			return true;
+	return false;
+}
+
 static void
 selectDumpableExtension(ExtensionInfo *extinfo, DumpOptions *dopt)
 {
@@ -2107,6 +2133,14 @@ selectDumpableExtension(ExtensionInfo *extinfo, DumpOptions *dopt)
 	 */
 	if (extinfo->dobj.catId.oid <= (Oid) g_last_builtin_oid)
 		extinfo->dobj.dump = extinfo->dobj.dump_contains = DUMP_COMPONENT_ACL;
+	else if (dopt->binary_upgrade &&
+			 gp_extension_merged_into_core(extinfo->dobj.name))
+	{
+		/* GPDB: the objects are part of the new cluster already */
+		pg_log_info("extension \"%s\" is part of the core of the new cluster and is not dumped",
+					extinfo->dobj.name);
+		extinfo->dobj.dump = extinfo->dobj.dump_contains = DUMP_COMPONENT_NONE;
+	}
 	else
 		extinfo->dobj.dump = extinfo->dobj.dump_contains =
 			dopt->include_everything ? DUMP_COMPONENT_ALL :
@@ -11271,6 +11305,19 @@ dumpExtension(Archive *fout, const ExtensionInfo *extinfo)
 			extobj = findObjectByDumpId(extinfo->dobj.dependencies[i]);
 			if (extobj && extobj->objType == DO_EXTENSION)
 			{
+				/*
+				 * GPDB: an extension whose objects are part of the core of
+				 * the new cluster is not created there (see
+				 * gp_extension_merged_into_core()), so it cannot be required
+				 * there either: binary_upgrade_create_empty_extension() would
+				 * fail on the missing extension.
+				 */
+				if (gp_extension_merged_into_core(extobj->name))
+				{
+					pg_log_info("extension \"%s\" requires \"%s\", which is part of the core of the new cluster: the requirement is not dumped",
+								extinfo->dobj.name, extobj->name);
+					continue;
+				}
 				if (n++ > 0)
 					appendPQExpBufferChar(q, ',');
 				appendStringLiteralAH(q, extobj->name, fout);
