@@ -2098,6 +2098,9 @@ List *
 get_func_arg_types(Oid funcid)
 {
 	HeapTuple	tp;
+	Form_pg_proc procForm;
+	List	   *result = NIL;
+	int			i;
 
 	tp = SearchSysCache(PROCOID,
 						ObjectIdGetDatum(funcid),
@@ -2105,11 +2108,15 @@ get_func_arg_types(Oid funcid)
 	if (!HeapTupleIsValid(tp))
 		elog(ERROR, "cache lookup failed for function %u", funcid);
 
-	oidvector args = ((Form_pg_proc) GETSTRUCT(tp))->proargtypes;
-	List *result = NIL;
-	for (int i = 0; i < args.dim1; i++)
+	/*
+	 * Read the argument types straight from the heap tuple. Copying the
+	 * embedded oidvector by value would only carry its fixed-size header,
+	 * truncating the values array.
+	 */
+	procForm = (Form_pg_proc) GETSTRUCT(tp);
+	for (i = 0; i < procForm->proargtypes.dim1; i++)
 	{
-		result = lappend_oid(result, args.values[i]);
+		result = lappend_oid(result, procForm->proargtypes.values[i]);
 	}
 
 	ReleaseSysCache(tp);
@@ -4076,9 +4083,15 @@ get_cast_func(Oid oidSrc, Oid oidDest, bool *is_binary_coercible, Oid *oidCastFu
 	{
 		*is_binary_coercible = true;
 		*oidCastFunc = 0;
+		/*
+		 * Callers switch on the path type, so leaving it unset here reads
+		 * whatever the stack happens to hold.  A binary-coercible cast
+		 * needs no function, which is exactly RELABELTYPE.
+		 */
+		*pathtype = COERCION_PATH_RELABELTYPE;
 		return true;
 	}
-	
+
 	*is_binary_coercible = false;
 
 	*pathtype = find_coercion_pathway(oidDest, oidSrc, COERCION_IMPLICIT, oidCastFunc);

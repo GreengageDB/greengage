@@ -1430,12 +1430,19 @@ agg_retrieve_direct(AggState *aggstate)
 				/*
 				 * Determine if this first tuple is a simple pass-thru tuple,
 				 * or need to be aggregated.
+				 *
+				 * On the bottom-most ROLLUP Agg node, numCols doesn't include
+				 * the GROUPING and GROUP_ID pseudo columns that trail the
+				 * array, so computing their index would read out of bounds.
+				 * tuple_grouping() ignores it in that case anyway, because
+				 * inputGrouping is 0.
 				 */
 				outer_grouping =
 					tuple_grouping(firstSlot, node->numCols-node->numNullCols,
 								   input_grouping, input_has_grouping,
-								   (node->numCols-node->numNullCols) > 0 ?
-								   node->grpColIdx[node->numCols-node->numNullCols-2]: 0);
+								   (input_has_grouping &&
+									(node->numCols-node->numNullCols) > 0 ?
+									node->grpColIdx[node->numCols-node->numNullCols-2]: 0));
 
 				Assert(outer_grouping <= input_grouping);
 			}
@@ -1507,8 +1514,9 @@ agg_retrieve_direct(AggState *aggstate)
 						int outer_grouping =
 							tuple_grouping(outerslot, node->numCols-node->numNullCols,
 										   input_grouping, input_has_grouping,
-										   (node->numCols-node->numNullCols) > 0 ?
-										   node->grpColIdx[node->numCols-node->numNullCols-2]: 0);
+										   (input_has_grouping &&
+											(node->numCols-node->numNullCols) > 0 ?
+											node->grpColIdx[node->numCols-node->numNullCols-2]: 0));
 
 						Assert(outer_grouping <= input_grouping);
 
