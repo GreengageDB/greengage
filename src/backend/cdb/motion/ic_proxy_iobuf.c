@@ -151,6 +151,10 @@ ic_proxy_ibuf_push(ICProxyIBuf *ibuf,
 			/* have a complete header now */
 
 			packet_size = ibuf->get_packet_size(ibuf->buf);
+
+			/* the sender bounds packet_size by IC_PROXY_MAX_PKT_SIZE */
+			Assert(packet_size <= IC_PROXY_MAX_PKT_SIZE);
+
 			if (packet_size > ibuf->len)
 			{
 				delta = Min(packet_size - ibuf->len, size);

@@ -342,6 +342,10 @@ readPacket(MotionConn *conn, ChunkTransportState *transportStates)
 	{
 		memcpy(&conn->msgSize, conn->msgPos, sizeof(uint32));
 		gotHeader = true;
+
+		/* the sender bounds msgSize by Gp_max_packet_size */
+		Assert(conn->msgSize <= Gp_max_packet_size);
+
 		if (conn->recvBytes >= conn->msgSize)
 		{
 #ifdef AMS_VERBOSE_LOGGING
@@ -451,6 +455,9 @@ readPacket(MotionConn *conn, ChunkTransportState *transportStates)
 				/* got the header */
 				memcpy(&conn->msgSize, conn->msgPos, sizeof(uint32));
 				gotHeader = true;
+
+				/* same invariant as the fast path above */
+				Assert(conn->msgSize <= Gp_max_packet_size);
 			}
 			conn->recvBytes = bytesRead;
 

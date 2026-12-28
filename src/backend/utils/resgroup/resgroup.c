@@ -1564,6 +1564,9 @@ DeserializeResGroupInfo(struct ResGroupCaps *capsOut,
 
 	Assert(len > 0);
 
+	/* seven fixed int32 fields precede the variable-length cpuset */
+	Assert(len >= (int) (7 * sizeof(int32)));
+
 	ClearResGroupCaps(capsOut);
 
 	memcpy(&itmp, ptr, sizeof(int32)); ptr += sizeof(int32);
@@ -1584,8 +1587,13 @@ DeserializeResGroupInfo(struct ResGroupCaps *capsOut,
 	cpuset_len = ntohl(itmp);
 	if (cpuset_len >= sizeof(capsOut->cpuset))
 		elog(ERROR, "malformed serialized resource group info");
+	/* the cpuset must fit the serialized buffer */
+	Assert((int) cpuset_len <= len - (int) (ptr - buf));
 	memcpy(capsOut->cpuset, ptr, cpuset_len); ptr += cpuset_len;
 	capsOut->cpuset[cpuset_len] = '\0';
+
+	/* the trailing bypassed group id must fit too */
+	Assert((int) (len - (ptr - buf)) >= (int) sizeof(int32));
 
 	memcpy(&itmp, ptr, sizeof(int32)); ptr += sizeof(int32);
 	bypassedSlot.groupId = ntohl(itmp);
