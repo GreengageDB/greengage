@@ -186,11 +186,10 @@ static bool TempcatDeserializing = false;
 
 /*
  * TupleDesc copies of the catalogs that received virtual rows, captured
- * at insert time: the commit-time sync runs after the transaction state
- * is already TRANS_DEFAULT, where relations cannot be opened anymore
- * (relation_open asserts IsTransactionState()).  hasoid records whether
- * the catalog's first column is the row's OID, which PG12 stores as a
- * regular attribute.
+ * at insert time: the abort-time sync runs when relations cannot be
+ * opened anymore (relation_open asserts IsTransactionState()).
+ * hasoid records whether the catalog's first column is the row's OID,
+ * which PG12 stores as a regular attribute.
  */
 typedef struct TempcatDescCacheEntry
 {

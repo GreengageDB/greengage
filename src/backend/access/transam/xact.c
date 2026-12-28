@@ -2996,6 +2996,14 @@ CommitTransaction(void)
 
 	AtEOXact_MultiXact();
 
+	/*
+	 * Commit virtual catalog changes before releasing locks: a backend
+	 * waiting for one of our locks consults the shared registry as soon
+	 * as it wakes up.
+	 */
+	tempcat_end_transaction();
+	temp_table_scope = false;
+
 	ResourceOwnerRelease(TopTransactionResourceOwner,
 						 RESOURCE_RELEASE_LOCKS,
 						 true, true);
@@ -3080,10 +3088,6 @@ CommitTransaction(void)
 	 * default
 	 */
 	s->state = TRANS_DEFAULT;
-
-	/* Commit virtual catalog changes */
-	tempcat_end_transaction();
-	temp_table_scope = false;
 
 	/* we're now in a consistent state to handle an interrupt. */
 	RESUME_INTERRUPTS();
