@@ -64,9 +64,8 @@ the same path. The segment backends of the session do the same as they exit.
 rebuilds shared memory, so its registry starts empty; the other sessions
 lose their temporary tables as they do with the setting off. The segment
 backends of the crashed session drop their copies of its tables on exit.
-Left on the coordinator are the session's `pg_temp_N` schema rows and the
-local files of its tables: the files are removed at the next start of the
-node, the schema rows stay, as after any session crash.
+Left on the coordinator are the local files of its tables: the files are
+removed at the next start of the node.
 
 **Loss of a segment backend.** A session does not keep temporary tables
 that a segment has lost: the gang-disconnect reset drops them all (warning
