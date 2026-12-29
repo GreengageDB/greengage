@@ -308,6 +308,9 @@ test: create_extension_fail
 # check the row/block statistics is gathered for auxiliary relations of AO table
 test: aux_ao_rels_stat
 
+# check that pg_stat tuple counters are maintained for AO/AOCO tables
+test: ao_pgstat_counters
+
 # check syslogger (since GP syslogger code is divergent from upstream)
 test: syslogger_gp
 
