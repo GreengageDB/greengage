@@ -70,6 +70,10 @@ perf_test=0
 # (for example, avoid dumping partitioned tables with pg_dump)
 cross_version_upgrade=0
 
+# This script is run to test pg_dump skip gp_parallel_retrieve_cursor
+# when upgrading from Greengage 6, to Greengage 7
+skip_gp_merged_into_core_extensions=0
+
 # If it is specified, run a seperate script to delete/change objects failing
 # to upgrade. It comes handy when testing regression dump.
 cleanup_script=""
@@ -324,6 +328,7 @@ usage()
 	echo " -r           Retain temporary installation after test, even on success"
 	echo " -p           pg_upgrade performance checking only"
 	echo " -x           test pg_upgrade from Greengage 6 to Greengage 7"
+	echo " -X           test pg_upgrade from Greengage 6 to Greengage 7 with gp_parallel_retrieve_cursor extension"
 	exit 0
 }
 
@@ -369,21 +374,9 @@ diff_and_exit() {
 	export COORDINATOR_DATA_DIRECTORY="${NEW_DATADIR}/qddir/demoDataDir-1"
 	${NEW_BINDIR}/gpstart -a ${args}
 
-	if (( cross_version_upgrade && !smoketest && !perf_test )); then
-		# The view must now work with the built-in function. Remove it
-		# before taking the second dump so both snapshots match.
-		if ! "${NEW_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres <<-'SQL'
-			DO $$
-			BEGIN
-			    IF EXISTS (SELECT FROM pg_extension WHERE extname = 'gp_parallel_retrieve_cursor') THEN
-			        RAISE EXCEPTION 'gp_parallel_retrieve_cursor survived binary upgrade';
-			    END IF;
-			END;
-			$$;
-			SELECT count(*) FROM public.upgrade_cursor_endpoints;
-			DROP VIEW public.upgrade_cursor_endpoints;
-		SQL
-		then
+	if (( cross_version_upgrade && skip_gp_merged_into_core_extensions && !smoketest && !perf_test )); then
+		if ! "${NEW_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres \
+			-f "$script_dir/test_gpdb_cursor_post.sql"; then
 			${NEW_BINDIR}/gpstop -a
 			exit 1
 		fi
@@ -492,10 +485,12 @@ main() {
 
 	########################## START: script setup
 
+	local script_dir
+	script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 1
 	local temp_root=`pwd`/tmp_check
 	local base_dir=`pwd`
 	
-	while getopts ":O:b:B:f:d:sCkKmrpx" opt; do
+	while getopts ":O:b:B:f:d:sCkKmrpxX" opt; do
 		case ${opt} in
 			O )
 				realpath OLD_DATADIR "${OPTARG}"
@@ -533,6 +528,9 @@ main() {
 				;;
 			x )
 				cross_version_upgrade=1
+				;;
+			X )
+				skip_gp_merged_into_core_extensions=1
 				;;
 			* )
 				usage
@@ -631,14 +629,11 @@ main() {
 	echo -n 'Dumping database schema before upgrade... '
 	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" ""
 
-	if (( cross_version_upgrade && !smoketest && !perf_test )); then
+	if (( cross_version_upgrade && skip_gp_merged_into_core_extensions && !smoketest && !perf_test )); then
 		# Install after the baseline dump because the extension becomes
 		# part of core in 7 and will intentionally disappear on upgrade.
-		"${OLD_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres <<-'SQL' || exit 1
-			CREATE EXTENSION IF NOT EXISTS gp_parallel_retrieve_cursor;
-			CREATE VIEW public.upgrade_cursor_endpoints AS
-			    SELECT sessionid FROM pg_catalog.gp_get_endpoints();
-		SQL
+		"${OLD_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres \
+			-f "$script_dir/test_gpdb_cursor_pre.sql" || exit 1
 
 		# Only binary upgrades should skip the extension.
 		"${NEW_BINDIR}/pg_dump" --schema-only -d postgres -f "$temp_root/cursor.sql" || exit 1
