@@ -77,8 +77,6 @@ get_loadable_libraries(void)
 		 * GPDB: $libdir/plpython2 was removed with GP7, which only supports
 		 * plpython3. The target GP7 cluster is not expected to have the
 		 * library, so it's excluded from the check.
-		 */
-		/*
 		 * GPDB: functions of the extensions of Greengage 6 whose objects are
 		 * part of the core of Greengage 7 are not transferred by pg_dump (see
 		 * gp_merged_into_core_extensions in pg_dump.c), so their libraries
