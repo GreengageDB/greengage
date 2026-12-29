@@ -103,6 +103,18 @@ typedef struct StandardChunkHeader
 
 #define STANDARDCHUNKHEADERSIZE  MAXALIGN(sizeof(StandardChunkHeader))
 
+/*
+ * The low bits of a chunk's sharedHeader are free for marking: a live chunk
+ * points at an aligned SharedChunkHeader, while a free chunk's sharedHeader
+ * holds the link to the next entry of its freelist.  ALLOC_CHUNK_FREED marks
+ * a chunk that was freed through the allocator and is not live, so a second
+ * free or realloc of it is a named PANIC instead of silent corruption.
+ * A chunk that was freed and handed out again carries no marker;
+ * catching that class would require remembering past frees and allocations,
+ * which would affect performance too much.
+ */
+#define ALLOC_CHUNK_FREED	((uintptr_t) 1)
+
 /*--------------------
  * Chunk freelist k holds chunks of size 1 << (k + ALLOC_MINBITS),
  * for k = 0 .. ALLOCSET_NUM_FREELISTS-1.

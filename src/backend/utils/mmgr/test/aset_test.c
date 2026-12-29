@@ -29,6 +29,39 @@ _ExceptionalCondition()
 }
 
 /*
+ * The test links the real elog.o: an unwrapped ereport(PANIC) would abort
+ * the process, while a mock returning plain false would make ereport() a
+ * silent no-op.  The wrap verifies the level and re-throws into the
+ * enclosing PG_CATCH().
+ */
+bool __wrap_errstart(int elevel, const char *filename, int lineno, const char *funcname, const char *domain);
+
+bool
+__wrap_errstart(int elevel, const char *filename, int lineno, const char *funcname, const char *domain)
+{
+	check_expected(elevel);
+
+	return (bool) mock();
+}
+
+/* stmt must raise exactly one ereport(PANIC); fails the test if it returns */
+#define ASSERT_PANICS(stmt) \
+	do { \
+		expect_value(__wrap_errstart, elevel, PANIC); \
+		will_return_with_sideeffect(__wrap_errstart, false, &_ExceptionalCondition, NULL); \
+		PG_TRY(); \
+		{ \
+			stmt; \
+			assert_true(false); \
+		} \
+		PG_CATCH(); \
+		{ \
+		} \
+		PG_END_TRY(); \
+	} while (0)
+
+
+/*
  * This method sets up MemoryContext tree as well as
  * the basic MemoryAccount data structures.
  */
@@ -862,6 +895,190 @@ test__AllocSetRealloc__AdjustsOutstandingBalance(void **state)
 	pfree(testAlloc);
 }
 
+/*
+ * A chunk freed through the allocator must be tagged with the freed marker
+ * in its sharedHeader, and popping it from the freelist must clear the tag
+ * again
+ */
+static void
+test__AllocSetFree__TagsFreelistChunkAndPopClearsTag(void **state)
+{
+	AllocSet set = (AllocSet)CurrentMemoryContext;
+
+	void *testAlloc1 = palloc(NEW_ALLOC_SIZE);
+	void *testAlloc2 = palloc(NEW_ALLOC_SIZE);
+
+	AllocChunk chunk1 = AllocPointerGetChunk(testAlloc1);
+	AllocChunk chunk2 = AllocPointerGetChunk(testAlloc2);
+	int fidx = AllocSetFreeIndex(chunk1->size);
+
+	assert_true(fidx == AllocSetFreeIndex(chunk2->size));
+	assert_true(set->freelist[fidx] == NULL);
+	assert_true(((uintptr_t) chunk1->sharedHeader & ALLOC_CHUNK_FREED) == 0);
+
+	/* Freeing must tag the chunk and link it as the new freelist head */
+	pfree(testAlloc1);
+	assert_true(set->freelist[fidx] == chunk1);
+	assert_true(((uintptr_t) chunk1->sharedHeader & ALLOC_CHUNK_FREED) != 0);
+	assert_true((AllocChunk)
+			((uintptr_t) chunk1->sharedHeader & ~ALLOC_CHUNK_FREED) == NULL);
+
+	pfree(testAlloc2);
+	assert_true(set->freelist[fidx] == chunk2);
+	assert_true(((uintptr_t) chunk2->sharedHeader & ALLOC_CHUNK_FREED) != 0);
+	assert_true((AllocChunk)
+			((uintptr_t) chunk2->sharedHeader & ~ALLOC_CHUNK_FREED) == chunk1);
+
+	/* Popping must hand back untagged chunks, newest first. The pop
+	 * clears the chunk's sharedHeader before AllocAllocInfo re-links a
+	 * live shared header into it, so it must not carry the marker here */
+	void *newAlloc1 = palloc(NEW_ALLOC_SIZE);
+	assert_true(AllocPointerGetChunk(newAlloc1) == chunk2);
+	assert_true(((uintptr_t) chunk2->sharedHeader & ALLOC_CHUNK_FREED) == 0);
+	assert_true(chunk2->sharedHeader != NULL);
+	assert_true(set->freelist[fidx] == chunk1);
+
+	void *newAlloc2 = palloc(NEW_ALLOC_SIZE);
+	assert_true(AllocPointerGetChunk(newAlloc2) == chunk1);
+	assert_true(((uintptr_t) chunk1->sharedHeader & ALLOC_CHUNK_FREED) == 0);
+	assert_true(set->freelist[fidx] == NULL);
+
+	pfree(newAlloc1);
+	pfree(newAlloc2);
+}
+
+/*
+ * Every element sitting on a freelist must carry the freed marker,
+ * irrespective of the order in which chunks of the various buckets
+ * were freed
+ */
+static void
+test__AllocSetFreelist__EveryElementCarriesFreedMarker(void **state)
+{
+	AllocSet set = (AllocSet)CurrentMemoryContext;
+	const int numChunks = 32;
+	void *testAllocs[numChunks];
+	uint64 nBlocks;
+	uint64 nChunks;
+	uint64 currentAvailable;
+	uint64 allAllocated;
+	uint64 allFreed;
+	uint64 maxHeld;
+	int freedCount = 0;
+	int fidx;
+	int i;
+
+	/* Allocate from several different freelist buckets */
+	for (i = 0; i < numChunks; i++)
+		testAllocs[i] = palloc(1 << ((i % 5) + ALLOC_MINBITS + 1));
+
+	/* No chunk was freed yet, so all freelists must be empty */
+	for (fidx = 0; fidx < ALLOCSET_NUM_FREELISTS; fidx++)
+		assert_true(set->freelist[fidx] == NULL);
+
+	/* Free in reverse order to interleave the buckets */
+	for (i = numChunks - 1; i >= 0; i--)
+		pfree(testAllocs[i]);
+
+	/*
+	 * Walk every freelist the way the allocator's statistics do: each
+	 * element must carry the marker, and the unmasked link must lead
+	 * to the next element
+	 */
+	for (fidx = 0; fidx < ALLOCSET_NUM_FREELISTS; fidx++)
+	{
+		AllocChunk chunk;
+
+		for (chunk = set->freelist[fidx]; chunk != NULL;
+			 chunk = (AllocChunk)
+					 ((uintptr_t) chunk->sharedHeader & ~ALLOC_CHUNK_FREED))
+		{
+			assert_true(((uintptr_t) chunk->sharedHeader & ALLOC_CHUNK_FREED) != 0);
+			freedCount++;
+		}
+	}
+
+	/*
+	 * Shared headers that got released during the mass free are recycled
+	 * onto the freelists too, so at least the numChunks data chunks must
+	 * be found there
+	 */
+	assert_true(freedCount >= numChunks);
+
+	/* The statistics walk over the tagged freelists must count them too */
+	AllocSet_GetStats((MemoryContext) set, &nBlocks, &nChunks, &currentAvailable,
+			&allAllocated, &allFreed, &maxHeld);
+	assert_true(nChunks >= freedCount);
+}
+
+/*
+ * AllocSet_AllocChunk_is_free() must find a chunk at any depth of the
+ * freelist, and refuse chunks that are live or too large for a freelist.
+ *
+ * The function itself is only compiled with EXTRA_DYNAMIC_MEMORY_DEBUG,
+ * so this test only exists in such builds.
+ */
+#ifdef EXTRA_DYNAMIC_MEMORY_DEBUG
+static void
+test__AllocSet_AllocChunk_is_free__WalksWholeFreelist(void **state)
+{
+	AllocSet set = (AllocSet)CurrentMemoryContext;
+
+	void *liveAlloc = palloc(NEW_ALLOC_SIZE);
+	void *largeAlloc = palloc(ALLOC_CHUNK_LIMIT + 1);
+	void *testAlloc1 = palloc(NEW_ALLOC_SIZE);
+	void *testAlloc2 = palloc(NEW_ALLOC_SIZE);
+
+	AllocChunk liveChunk = AllocPointerGetChunk(liveAlloc);
+	AllocChunk largeChunk = AllocPointerGetChunk(largeAlloc);
+	AllocChunk chunk1 = AllocPointerGetChunk(testAlloc1);
+	AllocChunk chunk2 = AllocPointerGetChunk(testAlloc2);
+
+	pfree(testAlloc1);
+	pfree(testAlloc2);		/* freelist is now chunk2 -> chunk1 */
+
+	/* chunk1 is the second element of the freelist */
+	assert_true(AllocSet_AllocChunk_is_free(chunk1, set));
+	assert_true(AllocSet_AllocChunk_is_free(chunk2, set));
+
+	assert_true(!AllocSet_AllocChunk_is_free(liveChunk, set));
+	assert_true(!AllocSet_AllocChunk_is_free(largeChunk, set));
+
+	pfree(liveAlloc);
+	pfree(largeAlloc);
+}
+#endif							/* EXTRA_DYNAMIC_MEMORY_DEBUG */
+
+/*
+ * A live chunk planted on a freelist simulates freelist corruption:
+ * allocating it must panic instead of handing out an aliased chunk
+ */
+static void
+test__AllocSetAllocImpl__PanicsOnUntaggedChunkFromFreelist(void **state)
+{
+	AllocSet set = (AllocSet)CurrentMemoryContext;
+
+	void *liveAlloc = palloc(NEW_ALLOC_SIZE);
+	AllocChunk liveChunk = AllocPointerGetChunk(liveAlloc);
+	int fidx = AllocSetFreeIndex(liveChunk->size);
+	AllocChunk savedHead = set->freelist[fidx];
+
+	assert_true(savedHead == NULL);
+
+	set->freelist[fidx] = liveChunk;
+
+	ASSERT_PANICS(palloc(NEW_ALLOC_SIZE));
+
+	/* The panic must have aborted the pop before touching anything */
+	assert_true(set->freelist[fidx] == liveChunk);
+	assert_true(((uintptr_t) liveChunk->sharedHeader & ALLOC_CHUNK_FREED) == 0);
+
+	/* Repair the freelist so that the teardown stays healthy */
+	set->freelist[fidx] = savedHead;
+
+	pfree(liveAlloc);
+}
+
 int
 main(int argc, char* argv[])
 {
@@ -889,6 +1106,12 @@ main(int argc, char* argv[])
 		unit_test_setup_teardown(test__AllocSetAllocImpl__LargeAllocInOutstandingBalance, SetupMemoryDataStructures, TeardownMemoryDataStructures),
 		unit_test_setup_teardown(test__AllocSetAllocImpl__LargeAllocInActiveMemoryAccount, SetupMemoryDataStructures, TeardownMemoryDataStructures),
 		unit_test_setup_teardown(test__AllocSetRealloc__AdjustsOutstandingBalance, SetupMemoryDataStructures, TeardownMemoryDataStructures),
+		unit_test_setup_teardown(test__AllocSetFree__TagsFreelistChunkAndPopClearsTag, SetupMemoryDataStructures, TeardownMemoryDataStructures),
+		unit_test_setup_teardown(test__AllocSetFreelist__EveryElementCarriesFreedMarker, SetupMemoryDataStructures, TeardownMemoryDataStructures),
+#ifdef EXTRA_DYNAMIC_MEMORY_DEBUG
+		unit_test_setup_teardown(test__AllocSet_AllocChunk_is_free__WalksWholeFreelist, SetupMemoryDataStructures, TeardownMemoryDataStructures),
+#endif
+		unit_test_setup_teardown(test__AllocSetAllocImpl__PanicsOnUntaggedChunkFromFreelist, SetupMemoryDataStructures, TeardownMemoryDataStructures),
 	};
 
 	return run_tests(tests);

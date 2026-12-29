@@ -91,13 +91,14 @@ PdlRedoAdd(PendingRelXactDelete * pd)
 		HASHCTL		info =
 		{
 			.keysize = sizeof(TransactionId),
-			.entrysize = sizeof(PendingDeleteHtabNode)
+			.entrysize = sizeof(PendingDeleteHtabNode),
+			.hash = tag_hash
 		};
 
 		pendingDeletesRedo = hash_create("pendingDeletesRedo hash",
 										 32,
 										 &info,
-										 HASH_ELEM);
+										 HASH_ELEM | HASH_FUNCTION);
 	}
 
 	bool		found = false;
