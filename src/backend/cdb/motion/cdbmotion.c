@@ -975,6 +975,8 @@ materializeChunk(TupleChunkListItem *tcItem)
 	Assert(tcItem != NULL);
 	Assert(*tcItem != NULL);
 
+	Assert((*tcItem)->chunk_length >= TUPLE_CHUNK_HEADER_SIZE);
+
 	newItem = repalloc(*tcItem, sizeof(TupleChunkListItemData) + (*tcItem)->chunk_length);
 
 	memcpy(newItem->chunk_data, newItem->inplace, newItem->chunk_length);

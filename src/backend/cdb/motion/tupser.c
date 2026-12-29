@@ -564,11 +564,15 @@ CvtChunksToTup(TupleChunkList tcList, SerTupInfo *pSerInfo, TupleRemapper *remap
 		char	   *pos;
 
 		/* Sanity-check the chunk types, and compute total length. */
+		Assert(firstTcItem->chunk_length >= TUPLE_CHUNK_HEADER_SIZE);
+
 		total_len = firstTcItem->chunk_length - TUPLE_CHUNK_HEADER_SIZE;
 
 		tcItem = firstTcItem->p_next;
 		while (tcItem != NULL)
 		{
+			Assert(tcItem->chunk_length >= TUPLE_CHUNK_HEADER_SIZE);
+
 			int			this_len = tcItem->chunk_length - TUPLE_CHUNK_HEADER_SIZE;
 
 			GetChunkType(tcItem, &tcType);
@@ -638,9 +642,17 @@ CvtChunksToTup(TupleChunkList tcList, SerTupInfo *pSerInfo, TupleRemapper *remap
 		char	   *pos = serData.data;
 		int			tupbodylen;
 
+		/* the serialized tuple must hold at least its length field */
+		Assert(serData.len >= (int) sizeof(int32));
+
 		/* read length */
 		memcpy(&tupbodylen, pos, sizeof(tupbodylen));
 		pos += sizeof(tupbodylen);
+
+		/* the sender declares a body length that fits the received data */
+		Assert(tupbodylen == RECORD_CACHE_MAGIC_TUPLEN ||
+			   (tupbodylen >= 0 &&
+				tupbodylen <= serData.len - (int) sizeof(int32)));
 
 		if (tupbodylen == RECORD_CACHE_MAGIC_TUPLEN)
 		{
@@ -648,8 +660,14 @@ CvtChunksToTup(TupleChunkList tcList, SerTupInfo *pSerInfo, TupleRemapper *remap
 			int			size;
 			List	   *typelist;
 
+			/* the record type cache must hold at least its size field */
+			Assert(serData.len >= 2 * (int) sizeof(int32));
+
 			memcpy(&size, pos, sizeof(size));
 			pos += sizeof(size);
+
+			/* the cache size must fit the remaining received data */
+			Assert(size >= 0 && size <= serData.len - (int) (pos - serData.data));
 
 			typelist = (List *) deserializeNode(pos, size);
 			pos += size;
