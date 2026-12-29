@@ -72,7 +72,7 @@ cross_version_upgrade=0
 
 # This script is run to test pg_dump skip gp_parallel_retrieve_cursor
 # when upgrading from Greengage 6, to Greengage 7
-skip_gp_merged_into_core_extensions=0
+test_merged_extension=0
 
 # If it is specified, run a seperate script to delete/change objects failing
 # to upgrade. It comes handy when testing regression dump.
@@ -374,7 +374,7 @@ diff_and_exit() {
 	export COORDINATOR_DATA_DIRECTORY="${NEW_DATADIR}/qddir/demoDataDir-1"
 	${NEW_BINDIR}/gpstart -a ${args}
 
-	if (( cross_version_upgrade && skip_gp_merged_into_core_extensions && !smoketest && !perf_test )); then
+	if (( cross_version_upgrade && test_merged_extension && !smoketest && !perf_test )); then
 		if ! "${NEW_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres \
 			-f "$script_dir/test_gpdb_cursor_post.sql"; then
 			${NEW_BINDIR}/gpstop -a
@@ -530,7 +530,7 @@ main() {
 				cross_version_upgrade=1
 				;;
 			X )
-				skip_gp_merged_into_core_extensions=1
+				test_merged_extension=1
 				;;
 			* )
 				usage
@@ -629,7 +629,7 @@ main() {
 	echo -n 'Dumping database schema before upgrade... '
 	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" ""
 
-	if (( cross_version_upgrade && skip_gp_merged_into_core_extensions && !smoketest && !perf_test )); then
+	if (( cross_version_upgrade && test_merged_extension && !smoketest && !perf_test )); then
 		# Install after the baseline dump because the extension becomes
 		# part of core in 7 and will intentionally disappear on upgrade.
 		"${OLD_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres \
