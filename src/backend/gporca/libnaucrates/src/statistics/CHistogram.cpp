@@ -902,7 +902,8 @@ CHistogram::MakeLASJHistogram(CStatsPred::EStatsCmpType stats_cmp_type,
 	const ULONG buckets1 = GetNumBuckets();
 	const ULONG buckets2 = histogram->GetNumBuckets();
 
-	while (idx1 < buckets1 && idx2 < buckets2)
+	while ((idx1 < buckets1 || nullptr != upper_split_bucket) &&
+		   idx2 < buckets2)
 	{
 		// bucket from other histogram
 		CBucket *bucket2 = (*histogram->m_histogram_buckets)[idx2];

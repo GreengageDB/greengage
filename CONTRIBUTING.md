@@ -43,7 +43,7 @@ We prefer to get the changes related to the shared functionality of PostgreSQL a
 
 ## Patch submission
 
-We expect that in the repository you forked from the Greengage DB one you’ll create a branch **other than main** that will contain the changes you prepared to share with us and the rest of the community. Then [send us a pull request](https://help.github.com/articles/about-pull-requests/).
+We expect that in the repository you forked from the Greengage DB one you’ll create a branch **other than 7.x** that will contain the changes you prepared to share with us and the rest of the community. Then [send us a pull request](https://help.github.com/articles/about-pull-requests/).
 
 Do keep in mind that your patch review will slow down
  - if you do not follow [Pull Request Submission Guidelines](https://greengagedb.org/en/blog/contributing.html)
