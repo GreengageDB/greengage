@@ -663,6 +663,30 @@ explain (analyze, costs off, timing off, summary off) insert into test default v
  Optimizer: Postgres query optimizer
 (4 rows)
 
+-- Test insert into a table where all columns have been dropped. The target
+-- list of the insert must still have a NULL entry for each dropped column
+create table test_dropped() with (appendonly=true, orientation=row);
+NOTICE:  Table doesn't have 'DISTRIBUTED BY' clause, and no column type is suitable for a distribution key. Creating a NULL policy entry.
+WARNING:  creating a table with no columns.
+insert into test_dropped select from generate_series(1, 4);
+alter table test_dropped add column a int;
+alter table test_dropped drop column a;
+explain (costs off) insert into test_dropped select from generate_series(1, 4);
+                      QUERY PLAN                      
+------------------------------------------------------
+ Insert on test_dropped
+   ->  Redistribute Motion 1:3  (slice1; segments: 1)
+         ->  Function Scan on generate_series
+ Optimizer: Postgres-based planner
+(4 rows)
+
+insert into test_dropped select from generate_series(1, 4);
+select count(*) from test_dropped;
+ count 
+-------
+     8
+(1 row)
+
 -- Test delete on partition table with dropped/added columns
 CREATE TABLE part (
     a int,

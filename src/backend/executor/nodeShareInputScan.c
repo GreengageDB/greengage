@@ -285,7 +285,7 @@ ExecShareInputScan(PlanState *pstate)
 	{
 		bool		gotOK;
 
-		gotOK = tuplestore_gettupleslot(node->ts_state, forward, false, slot);
+		gotOK = tuplestore_gettupleslot_shareinput(node->ts_state, forward, slot);
 
 		if (!gotOK)
 			return NULL;

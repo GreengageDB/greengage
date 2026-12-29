@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A literal generic wrapper element: "Scalar" is the dispatcher
+     placeholder, not a concrete operator, and must be rejected with
+     ExmiDXLUnexpectedTag instead of recursing the dispatcher. -->
+<dxl:DXLMessage xmlns:dxl="http://greengagedb.org/dxl/2010/12/">
+  <dxl:Plan Id="0" SpaceSize="0">
+    <dxl:TableScan>
+      <dxl:Properties>
+        <dxl:Cost StartupCost="1" TotalCost="5" Rows="10" Width="8"/>
+      </dxl:Properties>
+      <dxl:ProjList>
+        <dxl:ProjElem ColId="1" Alias="A">
+          <dxl:Ident ColId="1" ColName="A" TypeMdid="0.23.1.0"/>
+        </dxl:ProjElem>
+      </dxl:ProjList>
+      <dxl:Filter>
+        <dxl:Scalar>
+          <dxl:Scalar/>
+        </dxl:Scalar>
+      </dxl:Filter>
+      <dxl:TableDescriptor Mdid="6.1234.1.1" TableName="R">
+        <dxl:Columns>
+          <dxl:Column ColId="1" Attno="1" ColName="A" TypeMdid="0.23.1.0"/>
+        </dxl:Columns>
+      </dxl:TableDescriptor>
+    </dxl:TableScan>
+  </dxl:Plan>
+</dxl:DXLMessage>

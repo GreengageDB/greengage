@@ -91,7 +91,7 @@ PdlRedoAdd(PendingRelXactDelete * pd)
 		pendingDeletesRedo = hash_create("pendingDeletesRedo hash",
 										 32,
 										 &info,
-										 HASH_ELEM);
+										 HASH_ELEM | HASH_BLOBS);
 	}
 
 	bool		found = false;

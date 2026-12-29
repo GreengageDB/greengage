@@ -137,6 +137,14 @@ execTuplesHashPrepare(int numCols,
  * presented.
  *****************************************************************************/
 
+/* Keep the initial sizing information private to the tuple hash routines. */
+typedef struct TupleHashTableStorage
+{
+	TupleHashTableData table;
+	uint32		initial_nelements;
+	uint64		initial_size;
+} TupleHashTableStorage;
+
 /*
  * Construct an empty TupleHashTable
  *
@@ -144,8 +152,9 @@ execTuplesHashPrepare(int numCols,
  *	eqfunctions: equality comparison functions to use
  *	hashfunctions: datatype-specific hashing functions to use
  *	nbuckets: initial estimate of hashtable size
- *	additionalsize: size of data stored in ->additional
+ *	additionalsize: size of additional data stored per-entry
  *	metacxt: memory context for long-lived allocation, but not per-entry data
+ *	bucketcxt: memory context for the hash table and its bucket array
  *	tablecxt: memory context in which to store table entries
  *	tempcxt: short-lived context for evaluation hash and comparison functions
  *
@@ -157,20 +166,22 @@ execTuplesHashPrepare(int numCols,
  * storage that will live as long as the hashtable does.
  */
 TupleHashTable
-BuildTupleHashTableExt(PlanState *parent,
-					   TupleDesc inputDesc,
-					   int numCols, AttrNumber *keyColIdx,
-					   const Oid *eqfuncoids,
-					   FmgrInfo *hashfunctions,
-					   Oid *collations,
-					   long nbuckets, Size additionalsize,
-					   MemoryContext metacxt,
-					   MemoryContext tablecxt,
-					   MemoryContext tempcxt,
-					   bool use_variable_hash_iv)
+BuildTupleHashTableWithBucketContext(PlanState *parent,
+									 TupleDesc inputDesc,
+									 int numCols, AttrNumber *keyColIdx,
+									 const Oid *eqfuncoids,
+									 FmgrInfo *hashfunctions,
+									 Oid *collations,
+									 long nbuckets, Size additionalsize,
+									 MemoryContext metacxt,
+									 MemoryContext bucketcxt,
+									 MemoryContext tablecxt,
+									 MemoryContext tempcxt,
+									 bool use_variable_hash_iv)
 {
+	TupleHashTableStorage *storage;
 	TupleHashTable hashtable;
-	Size		entrysize = sizeof(TupleHashEntryData) + additionalsize;
+	Size		entrysize;
 	MemoryContext oldcontext;
 	bool		allow_jit;
 
@@ -184,13 +195,16 @@ BuildTupleHashTableExt(PlanState *parent,
 		nbuckets = INT_MAX;
 
 	Assert(nbuckets > 0);
+	additionalsize = MAXALIGN(additionalsize);
+	entrysize = sizeof(TupleHashEntryData) + additionalsize;
 
 	/* Limit initial table size request to not more than work_mem */
 	nbuckets = Min(nbuckets, (long) ((work_mem * 1024L) / entrysize));
 
 	oldcontext = MemoryContextSwitchTo(metacxt);
 
-	hashtable = (TupleHashTable) palloc(sizeof(TupleHashTableData));
+	storage = palloc(sizeof(TupleHashTableStorage));
+	hashtable = &storage->table;
 
 	hashtable->numCols = numCols;
 	hashtable->keyColIdx = keyColIdx;
@@ -199,6 +213,7 @@ BuildTupleHashTableExt(PlanState *parent,
 	hashtable->tablecxt = tablecxt;
 	hashtable->tempcxt = tempcxt;
 	hashtable->entrysize = entrysize;
+	hashtable->additionalsize = additionalsize;
 	hashtable->tableslot = NULL;	/* will be made on first lookup */
 	hashtable->inputslot = NULL;
 	hashtable->in_hash_funcs = NULL;
@@ -217,7 +232,10 @@ BuildTupleHashTableExt(PlanState *parent,
 	else
 		hashtable->hash_iv = 0;
 
-	hashtable->hashtab = tuplehash_create(metacxt, nbuckets, hashtable);
+	storage->initial_nelements = nbuckets;
+	hashtable->hashtab = tuplehash_create(bucketcxt, storage->initial_nelements,
+										  hashtable);
+	storage->initial_size = hashtable->hashtab->size;
 
 	/*
 	 * We copy the input tuple descriptor just for safety --- we assume all
@@ -255,6 +273,27 @@ BuildTupleHashTableExt(PlanState *parent,
 	MemoryContextSwitchTo(oldcontext);
 
 	return hashtable;
+}
+
+TupleHashTable
+BuildTupleHashTableExt(PlanState *parent,
+					   TupleDesc inputDesc,
+					   int numCols, AttrNumber *keyColIdx,
+					   const Oid *eqfuncoids,
+					   FmgrInfo *hashfunctions,
+					   Oid *collations,
+					   long nbuckets, Size additionalsize,
+					   MemoryContext metacxt,
+					   MemoryContext tablecxt,
+					   MemoryContext tempcxt,
+					   bool use_variable_hash_iv)
+{
+	return BuildTupleHashTableWithBucketContext(parent, inputDesc, numCols,
+												keyColIdx, eqfuncoids,
+												hashfunctions, collations,
+												nbuckets, additionalsize,
+												metacxt, metacxt, tablecxt,
+												tempcxt, use_variable_hash_iv);
 }
 
 /*
@@ -297,6 +336,30 @@ void
 ResetTupleHashTable(TupleHashTable hashtable)
 {
 	tuplehash_reset(hashtable->hashtab);
+}
+
+bool
+TupleHashTableHasGrown(TupleHashTable hashtable)
+{
+	TupleHashTableStorage *storage = (TupleHashTableStorage *) hashtable;
+
+	return hashtable->hashtab->size > storage->initial_size;
+}
+
+/*
+ * Restore the initial capacity after the caller resets the bucket context.
+ * The old hashtab pointer is invalid after that reset.
+ */
+void
+RebuildTupleHashTableBuckets(TupleHashTable hashtable, MemoryContext bucketcxt)
+{
+	TupleHashTableStorage *storage = (TupleHashTableStorage *) hashtable;
+
+	Assert(MemoryContextGetParent(bucketcxt) == GetMemoryChunkContext(storage));
+
+	hashtable->hashtab = tuplehash_create(bucketcxt, storage->initial_nelements,
+										  hashtable);
+	Assert(hashtable->hashtab->size == storage->initial_size);
 }
 
 /*
@@ -527,11 +590,21 @@ LookupTupleHashEntry_internal(TupleHashTable hashtable, TupleTableSlot *slot,
 		{
 			/* created new entry */
 			*isnew = true;
-			/* zero caller data */
-			entry->additional = NULL;
+
 			MemoryContextSwitchTo(hashtable->tablecxt);
-			/* Copy the first tuple into the table context */
-			entry->firstTuple = ExecCopySlotMinimalTuple(slot);
+
+			/*
+			 * Copy the first tuple into the table context, and request
+			 * additionalsize extra bytes before the allocation.
+			 *
+			 * The caller can get a pointer to the additional data with
+			 * TupleHashEntryGetAdditional(), and store arbitrary data there.
+			 * Placing both the tuple and additional data in the same
+			 * allocation avoids the need to store an extra pointer in
+			 * TupleHashEntryData or allocate an additional chunk.
+			 */
+			entry->firstTuple = ExecCopySlotMinimalTupleExtra(slot,
+															  hashtable->additionalsize);
 		}
 	}
 	else

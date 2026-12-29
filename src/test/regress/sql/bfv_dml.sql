@@ -366,6 +366,16 @@ drop table bar;
 create table test();
 explain (analyze, costs off, timing off, summary off) insert into test default values;
 
+-- Test insert into a table where all columns have been dropped. The target
+-- list of the insert must still have a NULL entry for each dropped column
+create table test_dropped() with (appendonly=true, orientation=row);
+insert into test_dropped select from generate_series(1, 4);
+alter table test_dropped add column a int;
+alter table test_dropped drop column a;
+explain (costs off) insert into test_dropped select from generate_series(1, 4);
+insert into test_dropped select from generate_series(1, 4);
+select count(*) from test_dropped;
+
 -- Test delete on partition table with dropped/added columns
 CREATE TABLE part (
     a int,

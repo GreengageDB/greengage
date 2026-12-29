@@ -351,7 +351,7 @@
         </dxl:LogicalCTEAnchor>
       </dxl:LogicalCTEAnchor>
     </dxl:Query>
-    <dxl:Plan Id="0" SpaceSize="136">
+    <dxl:Plan Id="0" SpaceSize="184">
       <dxl:Sequence>
         <dxl:Properties>
           <dxl:Cost StartupCost="0" TotalCost="1293.001009" Rows="1.000000" Width="24"/>

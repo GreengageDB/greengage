@@ -123,6 +123,20 @@ typedef struct HostPrimaryCountEntry
  * readGpSegConfigFromFTSFiles() notify FTS to dump the configs from catalog
  * to a flat file and then read configurations from that file.
  */
+/*
+ * sscanf field widths for the gp_segment_config dump reader: the
+ * hostname/address buffers and the datadir buffer, minus the trailing
+ * NUL.  The width literals exist separately because the preprocessor
+ * cannot evaluate MAXHOSTNAMELEN - 1 inside a stringified format.
+ */
+#define SEGCONFIG_NAME_SCAN_WIDTH 63
+#define SEGCONFIG_PATH_SCAN_WIDTH 1023
+
+StaticAssertDecl(SEGCONFIG_NAME_SCAN_WIDTH == MAXHOSTNAMELEN - 1,
+				 "segconfig name scan width must be MAXHOSTNAMELEN - 1");
+StaticAssertDecl(SEGCONFIG_PATH_SCAN_WIDTH == MAXPGPATH - 1,
+				 "segconfig path scan width must be MAXPGPATH - 1");
+
 static GpSegConfigEntry *
 readGpSegConfigFromFTSFiles(int *total_dbs)
 {
@@ -153,7 +167,9 @@ readGpSegConfigFromFTSFiles(int *total_dbs)
 	{ 
 		config = &configs[idx];
 
-		if (sscanf(buf, "%d %d %c %c %c %c %d %s %s %s", (int *)&config->dbid, (int *)&config->segindex,
+		if (sscanf(buf, "%d %d %c %c %c %c %d %" CppAsString2(SEGCONFIG_NAME_SCAN_WIDTH) "s"
+				   " %" CppAsString2(SEGCONFIG_NAME_SCAN_WIDTH) "s"
+				   " %" CppAsString2(SEGCONFIG_PATH_SCAN_WIDTH) "s", (int *)&config->dbid, (int *)&config->segindex,
 				   &config->role, &config->preferred_role, &config->mode, &config->status,
 				   &config->port, hostname, address, datadir) != GPSEGCONFIGNUMATTR)
 		{

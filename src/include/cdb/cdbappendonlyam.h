@@ -125,6 +125,18 @@ typedef struct AppendOnlyInsertDescData
 
 typedef AppendOnlyInsertDescData *AppendOnlyInsertDesc;
 
+/*
+ * The kind of an ao_row block, as its header stores it on disk: the
+ * executorBlockKind of AppendOnlyExecutorReadBlock.
+ */
+typedef enum AoExecutorBlockKind
+{
+	AoExecutorBlockKind_None = 0,
+	AoExecutorBlockKind_VarBlock,
+	AoExecutorBlockKind_SingleRow,
+	MaxAoExecutorBlockKind		/* must always be last */
+}			AoExecutorBlockKind;
+
 typedef struct AppendOnlyExecutorReadBlock
 {
 	MemoryContext	memoryContext;
@@ -483,6 +495,7 @@ extern void appendonly_rescan(TableScanDesc scan, ScanKey key,
 								bool set_params, bool allow_strat,
 								bool allow_sync, bool allow_pagemode);
 extern void appendonly_endscan(TableScanDesc scan);
+extern bool appendonly_scan_next_block(AppendOnlyScanDesc scan);
 extern bool appendonly_getnextslot(TableScanDesc scan,
 								   ScanDirection direction,
 								   TupleTableSlot *slot);

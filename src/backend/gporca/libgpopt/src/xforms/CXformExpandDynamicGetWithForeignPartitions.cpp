@@ -162,8 +162,12 @@ CXformExpandDynamicGetWithForeignPartitions::Transform(CXformContext *pxfctxt,
 		{
 			popGet->GetPartitionConstraintsDisj()->AddRef();
 		}
-		CColRefArray *pdrgpcrNew =
-			CUtils::PdrgpcrCopy(mp, popGet->PdrgpcrOutput());
+		// The first union child reuses the original output colrefs, so that
+		// the union's output columns are the same as its first child's input
+		// columns. CXformPushJoinBelowUnionAll relies on that: it reuses the
+		// join predicate for the first child without remapping its columns.
+		popGet->PdrgpcrOutput()->AddRef();
+		CColRefArray *pdrgpcrNew = popGet->PdrgpcrOutput();
 		CLogicalDynamicGet *nonForeignDynamicGet =
 			GPOS_NEW(mp) CLogicalDynamicGet(
 				mp, new_alias, popGet->Ptabdesc(), popGet->ScanId(), pdrgpcrNew,
@@ -199,8 +203,9 @@ CXformExpandDynamicGetWithForeignPartitions::Transform(CXformContext *pxfctxt,
 		CName *new_alias = GPOS_NEW(mp) CName(mp, popGet->Name());
 
 		CColRefArray *pdrgpcrNew;
-		// Only generate new colrefs if we're creating a union all, otherwise we can use existing output colrefs
-		if (no_union_all)
+		// Only generate new colrefs if we're creating a union all, otherwise we can use existing output colrefs.
+		// The first union child also reuses the original output colrefs (see above).
+		if (no_union_all || 0 == expressionsForUnion->Size())
 		{
 			popGet->PdrgpcrOutput()->AddRef();
 			pdrgpcrNew = popGet->PdrgpcrOutput();
@@ -210,11 +215,18 @@ CXformExpandDynamicGetWithForeignPartitions::Transform(CXformContext *pxfctxt,
 			pdrgpcrNew = CUtils::PdrgpcrCopy(mp, popGet->PdrgpcrOutput());
 		}
 		all_part_mdids->AddRef();
+
+		if (popGet->GetPartitionConstraintsDisj())
+		{
+			popGet->GetPartitionConstraintsDisj()->AddRef();
+		}
+
 		CLogicalDynamicForeignGet *dynamicForeignGet =
 			GPOS_NEW(mp) CLogicalDynamicForeignGet(
 				mp, new_alias, popGet->Ptabdesc(), popGet->ScanId(), pdrgpcrNew,
-				popGet->PdrgpdrgpcrPart(), all_part_mdids, selected_parts_set,
-				foreign_server.m_foreign_server_oid,
+				popGet->PdrgpdrgpcrPart(), all_part_mdids,
+				popGet->GetPartitionConstraintsDisj(), popGet->FStaticPruned(),
+				selected_parts_set, foreign_server.m_foreign_server_oid,
 				foreign_server.m_exec_location);
 		CExpression *pexprDynamicForeignGet =
 			GPOS_NEW(mp) CExpression(mp, dynamicForeignGet);
