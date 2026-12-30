@@ -49,11 +49,7 @@ else
 fi
 
 MIGRATION_TEST=${MIGRATION_TEST:-baseline}
-if [ -z "${MIGRATION_TEST}" ]; then
-    echo "MIGRATION_TEST environment variable is not set. No additional options will be passed to pg_dump."
-else
-    echo "MIGRATION_TEST is set. This test will pass ${MIGRATION_TEST} to pg_dump."
-fi
+echo "Running migration test: ${MIGRATION_TEST} (default: baseline)"
 
 TEST_OPTIONS=""
 case "$MIGRATION_TEST" in
