@@ -1,3 +1,6 @@
 struct TupleHashEntryData
 struct TupleHashTableData
 struct TupleTableSlotOps
+struct SharedSnapshotSlot
+SharedSnapshotSlot
+SysScanDescData

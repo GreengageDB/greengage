@@ -16,6 +16,7 @@
  */
 #include "postgres.h"
 
+#include "access/tempcat.h"
 #include "access/external.h"
 #include "access/extprotocol.h"
 #include "catalog/namespace.h"
@@ -303,8 +304,15 @@ DefineExternalRelation(CreateExternalStmt *createExtStmt)
 
 	createForeignTableStmt->servername = GP_EXTTABLE_SERVER_NAME;
 	createForeignTableStmt->options = list_concat(formatOpts, entryOptions);
+	/*
+	 * pg_foreign_table and the dependency on the server belong to the
+	 * in-memory catalog together with a virtual table.
+	 */
+	BEGIN_TEMP_TABLE_SCOPE(createStmt->relation->relpersistence == RELPERSISTENCE_TEMP &&
+						   tempcat_relation_is_virtual(reloid));
 	CreateForeignTable(createForeignTableStmt, reloid,
 					   true /* skip permission checks, we checked them ourselves */);
+	END_TEMP_TABLE_SCOPE();
 
 	if (shouldDispatch)
 	{
