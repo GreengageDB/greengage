@@ -2088,16 +2088,6 @@ selectDumpableAccessMethod(AccessMethodInfo *method, Archive *fout)
 }
 
 /*
- * selectDumpableExtension: policy-setting subroutine
- *		Mark an extension as to be dumped or not
- *
- * Built-in extensions should be skipped except for checking ACLs, since we
- * assume those will already be installed in the target database.  We identify
- * such extensions by their having OIDs in the range reserved for initdb.
- * We dump all user-added extensions by default, or none of them if
- * include_everything is false (i.e., a --schema or --table switch was given).
- */
-/*
  * GPDB: extensions of Greengage 6 whose objects are part of the core of
  * Greengage 7 under the same names in pg_catalog.  In a binary upgrade from
  * Greengage 6 they are not dumped at all, neither the extension nor its
@@ -2123,6 +2113,16 @@ gp_extension_merged_into_core(const char *extname)
 	return false;
 }
 
+/*
+ * selectDumpableExtension: policy-setting subroutine
+ *		Mark an extension as to be dumped or not
+ *
+ * Built-in extensions should be skipped except for checking ACLs, since we
+ * assume those will already be installed in the target database.  We identify
+ * such extensions by their having OIDs in the range reserved for initdb.
+ * We dump all user-added extensions by default, or none of them if
+ * include_everything is false (i.e., a --schema or --table switch was given).
+ */
 static void
 selectDumpableExtension(ExtensionInfo *extinfo, DumpOptions *dopt)
 {
