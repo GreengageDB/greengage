@@ -465,6 +465,11 @@ SetLatch(Latch *latch)
 	latch->is_set = true;
 
 #ifndef WIN32
+	/*
+	 * Make the store to is_set visible before loading waiting, so that
+	 * SetLatch and WaitEventSetWait cannot both miss each other's flag.
+	 */
+	pg_memory_barrier();
 
 	/*
 	 * See if anyone's waiting for the latch. It can be the current process if
@@ -1064,6 +1069,11 @@ WaitEventSetWait(WaitEventSet *set, long timeout,
 
 #ifndef WIN32
 	waiting = true;
+	/*
+	 * Make the store to waiting visible before checking is_set, so that
+	 * WaitEventSetWait and SetLatch cannot both miss each other's flag.
+	 */
+	pg_memory_barrier();
 #else
 	/* Ensure that signals are serviced even if latch is already set */
 	pgwin32_dispatch_queued_signals();
