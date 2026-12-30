@@ -55,13 +55,13 @@ else
     echo "MIGRATION_TEST is set. This test will pass ${MIGRATION_TEST} to pg_dump."
 fi
 
-TEST_OPTIONS=()
+TEST_OPTIONS=""
 case "$MIGRATION_TEST" in
     baseline)
-        TEST_OPTIONS=()
+        TEST_OPTIONS=""
         ;;
     merged)
-        TEST_OPTIONS=(-X)
+        TEST_OPTIONS="-X"
         ;;
     *)
         echo "Unknown migration test: $MIGRATION_TEST"
@@ -97,7 +97,7 @@ echo 'CREATE DATABASE regression;' | psql template1 -f-
 pushd ${GREENGAGE7_SRC}/src/bin/pg_upgrade
 ./test_gpdb.sh \
     -r -x \
-    ${TEST_OPTIONS} \
+    ${TEST_OPTIONS:+"$TEST_OPTIONS"} \
     -b ${GREENGAGE7_INSTALLATION}/bin \
     -B ${GREENGAGE6_INSTALLATION}/bin \
     -O ${GREENGAGE6_SRC}/gpAux/gpdemo/datadirs/ \
