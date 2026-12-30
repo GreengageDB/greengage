@@ -378,6 +378,9 @@ static SendControlInfo snd_control_info;
 
 /* WaitEventSet for the icudp */
 static WaitEventSet *ICWaitSet = NULL;
+static int *ICWaitFds = NULL;
+static int ICWaitFdsCount = 0;
+static bool ICWaitSetValid = false;
 
 /*
  * ICGlobalControlInfo
@@ -718,6 +721,7 @@ static void TeardownUDPIFCInterconnect_Internal(ChunkTransportState *transportSt
 									bool hasErrors);
 
 static void freeDisorderedPackets(MotionConn *conn);
+static void resetICWaitSetCache(void);
 
 static void prepareRxConnForRead(MotionConn *conn);
 static TupleChunkListItem RecvTupleChunkFromAnyUDPIFC(ChunkTransportState *transportStates,
@@ -3681,9 +3685,34 @@ TeardownUDPIFCInterconnect(ChunkTransportState *transportStates,
 	PG_CATCH();
 	{
 		pthread_mutex_unlock(&ic_control_info.lock);
+		resetICWaitSetCache();
 		PG_RE_THROW();
 	}
 	PG_END_TRY();
+
+	resetICWaitSetCache();
+}
+
+/*
+ * resetICWaitSetCache
+ *		Drop the cached wait event set so the next receive rebuilds it for
+ *		the current query's dispatcher fds.
+ */
+static void
+resetICWaitSetCache(void)
+{
+	if (ICWaitSet != NULL)
+	{
+		FreeWaitEventSet(ICWaitSet);
+		ICWaitSet = NULL;
+	}
+	if (ICWaitFds != NULL)
+	{
+		pfree(ICWaitFds);
+		ICWaitFds = NULL;
+	}
+	ICWaitFdsCount = 0;
+	ICWaitSetValid = false;
 }
 
 /*
@@ -3717,6 +3746,7 @@ receiveChunksUDPIFC(ChunkTransportState *pTransportStates, ChunkTransportStateEn
 	int 		nFds = 0;
 	int 		*waitFds = NULL;
 	int 		nevent = 0;
+	bool		waitsetChanged = false;
 	TupleChunkListItem	tcItem = NULL;
 
 #ifdef AMS_VERBOSE_LOGGING
@@ -3748,8 +3778,34 @@ receiveChunksUDPIFC(ChunkTransportState *pTransportStates, ChunkTransportStateEn
 			nevent += nFds;
 	}
 
-	/* reset WaitEventSet */
-	ResetWaitEventSet(&ICWaitSet, TopMemoryContext, nevent);
+	/* Rebuild the wait set only when the set of dispatcher fds changes. */
+	if (ICWaitSet == NULL || !ICWaitSetValid || ICWaitFdsCount != nFds)
+	{
+		waitsetChanged = true;
+	}
+	else
+	{
+		for (int i = 0; i < nFds; i++)
+		{
+			if (ICWaitFds[i] != waitFds[i])
+			{
+				waitsetChanged = true;
+				break;
+			}
+		}
+	}
+
+	if (waitsetChanged)
+	{
+		ResetWaitEventSet(&ICWaitSet, TopMemoryContext, nevent);
+		ICWaitSetValid = false;
+		if (ICWaitFds != NULL)
+		{
+			pfree(ICWaitFds);
+			ICWaitFds = NULL;
+		}
+		ICWaitFdsCount = 0;
+	}
 
 	/*
 	 * Use PG_TRY() - PG_CATCH() to make sure destroy the waiteventset (close the epoll fd)
@@ -3757,11 +3813,23 @@ receiveChunksUDPIFC(ChunkTransportState *pTransportStates, ChunkTransportStateEn
 	 */
 	PG_TRY();
 	{
-		AddWaitEventToSet(ICWaitSet, WL_LATCH_SET, PGINVALID_SOCKET, &ic_control_info.latch, NULL);
-		AddWaitEventToSet(ICWaitSet, WL_POSTMASTER_DEATH, PGINVALID_SOCKET, NULL, NULL);
-		for (int i = 0; i < nFds; i++)
+		if (waitsetChanged)
 		{
-			AddWaitEventToSet(ICWaitSet, WL_SOCKET_READABLE, waitFds[i], NULL, NULL);
+			AddWaitEventToSet(ICWaitSet, WL_LATCH_SET, PGINVALID_SOCKET, &ic_control_info.latch, NULL);
+			AddWaitEventToSet(ICWaitSet, WL_POSTMASTER_DEATH, PGINVALID_SOCKET, NULL, NULL);
+			for (int i = 0; i < nFds; i++)
+			{
+				AddWaitEventToSet(ICWaitSet, WL_SOCKET_READABLE, waitFds[i], NULL, NULL);
+			}
+
+			if (nFds > 0)
+			{
+				ICWaitFds = (int *) MemoryContextAlloc(TopMemoryContext,
+													   sizeof(int) * nFds);
+				memcpy(ICWaitFds, waitFds, sizeof(int) * nFds);
+				ICWaitFdsCount = nFds;
+			}
+			ICWaitSetValid = true;
 		}
 
 		tcItem = receiveChunksUDPIFCLoop(pTransportStates, pEntry, srcRoute, conn, ICWaitSet, nevent);
