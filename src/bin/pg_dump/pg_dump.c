@@ -956,9 +956,8 @@ main(int argc, char **argv)
 			fatal("no matching schemas were found");
 	}
 	/*
-	 * As of GPDB7 gp_toolkit is an extension. It gets installed into template1
-	 * when the cluster is initialized by gpinitsystem. For 6 > 7 upgrade we
-	 * assume it will always be present and excluded it from being dumped.
+	 * Never dump the legacy gp_toolkit schema.  For a 6.x binary upgrade
+	 * we install the target extension in dumpPreassignedOidDefinition().
 	 */
 	if (fout->remoteVersion < GPDB7_MAJOR_PGVERSION)
 		simple_string_list_append(&schema_exclude_patterns, "gp_toolkit");
@@ -1772,14 +1771,10 @@ selectDumpableNamespace(NamespaceInfo *nsinfo, Archive *fout)
 	 * namespaces. If specific namespaces are being dumped, dump just those
 	 * namespaces. Otherwise, dump all non-system namespaces.
 	 *
-	 * GPDB: dump the gp_toolkit schema only in binary upgrade, where the
-	 * new cluster expects the schema of an extension to exist before it
-	 * creates the *empty* extension and copy the objects from old cluster. 
-	 * In non-binary-upgrade cases, gp_toolkit schema should be created when
-	 * creating the extension itself, so no need to dump it; in fact, 
-	 * dumping it could result in error during replaying the script on a new
-	 * database, because new database would inherit the gp_toolkit schema 
-	 * and extension from 'template1' already.
+	 * For 7.x sources, CREATE EXTENSION creates the gp_toolkit schema in
+	 * ordinary restores.  Binary upgrades need the schema to recreate the
+	 * empty extension and restore its members with their original OIDs.
+	 * Pre-7 sources exclude the schema via schema_exclude_oids below.
 	 */
 	if (table_include_oids.head != NULL)
 		nsinfo->dobj.dump_contains = nsinfo->dobj.dump = DUMP_COMPONENT_NONE;
@@ -3164,6 +3159,16 @@ dumpPreassignedOidDefinition(Archive *fout, BinaryUpgradeInfo *binfo)
 						  cell->val, (cell->next ? "," : ""));
 	}
 	appendPQExpBufferStr(setoidquery, "]::pg_catalog.oid[]);\n\n");
+
+	/*
+	 * pg_upgrade recreates databases from template0, which lacks gp_toolkit.
+	 * Replace the 6.x schema with the target extension after reserving OIDs
+	 * in this session, before restoring any objects that might depend on it.
+	 */
+	if (fout->remoteVersion >= GPDB6_MAJOR_PGVERSION &&
+		fout->remoteVersion < GPDB7_MAJOR_PGVERSION)
+		appendPQExpBufferStr(setoidquery,
+							 "CREATE EXTENSION IF NOT EXISTS gp_toolkit;\n\n");
 
 	AmendArchiveEntry(fout, binfo->dobj.dumpId, setoidquery->data);
 

@@ -175,6 +175,26 @@ check_vacuum_worked()
 	return 0
 }
 
+# Check the extension and its function even for data-only comparisons.
+check_gp_toolkit()
+{
+	local database="$1"
+	local toolkit
+
+	toolkit=$(psql -XAt "${database}" -c "
+		SELECT e.extname
+		FROM pg_extension e JOIN pg_depend d ON d.refobjid = e.oid
+		WHERE e.extnamespace = 'gp_toolkit'::regnamespace
+		  AND d.refclassid = 'pg_extension'::regclass
+		  AND d.classid = 'pg_proc'::regclass
+		  AND d.objid = 'gp_toolkit.gp_param_setting(varchar)'::regprocedure
+		  AND d.deptype = 'e'") || exit 1
+	if [[ "$toolkit" != gp_toolkit ]]; then
+		echo "ERROR: gp_toolkit extension missing or incomplete in ${database}"
+		exit 1
+	fi
+}
+
 dump_database_schema()
 {
 	set -o pipefail
@@ -184,6 +204,7 @@ dump_database_schema()
 	local partitions_query="$3"
 	local queries_query="$4"
 	local pgopts="$5"
+	local after_upgrade="$6"
 
 	# To dump schemas, use pg_dump from NEW_BINDIR. Note, that we intentionally don't use pg_dumpall,
 	# and dump each database by hand, because we need to be able to exclude specific
@@ -203,6 +224,10 @@ dump_database_schema()
 		for database in "${databases[@]}"; do
 			# We are getting '\' symbol automatically escaped to '\\', convert is back
 			database=$(sed 's/\\\\/\\/g' <<< "${database}")
+
+			if (( cross_version_upgrade && after_upgrade )); then
+				PGOPTIONS="${pgopts}" check_gp_toolkit "${database}"
+			fi
 
 			# When upgrading Greengage 6 to Greengage 7, partitioned tables would cause
 			# pre- and post-upgrade dumps to differ, because the way they are dumped depends
@@ -409,8 +434,25 @@ diff_and_exit() {
 	EOF
 	)
 	echo -n 'Dumping database schema after upgrade... '
-	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" "${pgopts}"
+	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" "${pgopts}" 1
 
+	if (( cross_version_upgrade )); then
+		# The view queries segments, which are unavailable in a QD-only test.
+		if (( !smoketest )); then
+			psql -X -v ON_ERROR_STOP=1 postgres -c 'SELECT * FROM public.test_gp_toolkit_upgrade' || exit 1
+		fi
+
+		# Only the 7.x dump contains the extension definition and comment.
+		perl -i -ne '
+			$_ .= <> if /^--$/;
+			if (/^--\n-- Name: (gp_toolkit; Type: EXTENSION|EXTENSION gp_toolkit; Type: COMMENT);/) {
+				local $/ = "\n\n\n";
+				scalar <>;
+				next;
+			}
+			print;
+		' "$dump_path" || exit 1
+	fi
 
 	${NEW_BINDIR}/gpstop -a ${args}
 	COORDINATOR_DATA_DIRECTORY=""; unset COORDINATOR_DATA_DIRECTORY
@@ -563,6 +605,13 @@ main() {
 		fi
 	fi
 	
+	# Restoring this view requires the 7.x extension before user objects.
+	if (( cross_version_upgrade && !perf_test )); then
+		"${OLD_BINDIR}/psql" -X -v ON_ERROR_STOP=1 postgres -c "
+			CREATE OR REPLACE VIEW public.test_gp_toolkit_upgrade AS
+			SELECT * FROM gp_toolkit.gp_param_setting('dynamic_library_path');" || exit 1
+	fi
+
 	# Ensure that the catalog is sane before attempting an upgrade. While there is
 	# (limited) catalog checking inside pg_upgrade, it won't catch all issues, and
 	# upgrading a faulty catalog won't work.
@@ -609,7 +658,7 @@ main() {
 	EOF
 	)
 	echo -n 'Dumping database schema before upgrade... '
-	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" ""
+	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" "" 0
 	
 	${OLD_BINDIR}/gpstop -a
 	

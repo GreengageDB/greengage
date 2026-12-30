@@ -47,6 +47,7 @@
 #include "catalog/pg_tablespace.h"
 #include "catalog/pg_type.h"
 #include "catalog/toasting.h"
+#include "commands/extension.h"
 #include "miscadmin.h"
 #include "storage/fd.h"
 #include "utils/fmgroids.h"
@@ -620,12 +621,13 @@ GetNewOidWithIndex(Relation relation, Oid indexId, AttrNumber oidcolumn)
 		return GetNewObjectId();
 
 	/*
-	 * We should never be asked to generate a new pg_type OID during
-	 * pg_upgrade; doing so would risk collisions with the OIDs it wants to
-	 * assign.  Hitting this assert means there's some path where we failed to
-	 * ensure that a type OID is determined by commands in the dump script.
+	 * Restored types must have their OIDs assigned by the dump script.
+	 * An extension installed from scratch on the coordinator (gp_toolkit
+	 * during a 6.x upgrade) creates new types.  IsOidAcceptable() below
+	 * keeps their OIDs clear of those reserved by the dump.
 	 */
-	Assert(!IsBinaryUpgrade || RelationGetRelid(relation) != TypeRelationId);
+	Assert(!IsBinaryUpgrade || RelationGetRelid(relation) != TypeRelationId ||
+		   (creating_extension && IS_QUERY_DISPATCHER() && Gp_role == GP_ROLE_UTILITY));
 
 	/* Generate new OIDs until we find one not in the table */
 	do
