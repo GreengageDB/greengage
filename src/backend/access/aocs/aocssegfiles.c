@@ -1141,11 +1141,38 @@ AOCSFileSegInfoWriteVpe(Relation prel,
 		Assert(!null[Anum_pg_aocs_vpinfo - 1]);
 		struct varlena *v = (struct varlena *) DatumGetPointer(d[Anum_pg_aocs_vpinfo - 1]);
 		struct varlena *dv = pg_detoast_datum(v);
-		if (desc->op == AOCSADDCOLUMN)
-			Assert(VARSIZE(dv) == aocs_vpinfo_size(nvp - list_length(desc->newcolvals)));
+
+		if (desc->op == AOCSADDCOLUMN &&
+			VARSIZE(dv) != aocs_vpinfo_size(nvp - list_length(desc->newcolvals)))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("stored vpinfo of size %zu does not match its %d entries",
+							(size_t) VARSIZE(dv),
+							nvp - (int) list_length(desc->newcolvals))));
+
+		if (VARSIZE(dv) < (int) offsetof(AOCSVPInfo, entry))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("stored vpinfo of size %zu is shorter than its header",
+							(size_t) VARSIZE(dv))));
+
 		oldvpinfo = (AOCSVPInfo *) dv;
-		if (desc->op == AOCSADDCOLUMN)
-			Assert(oldvpinfo->nEntry + list_length(desc->newcolvals) == nvp);
+
+		if (desc->op == AOCSADDCOLUMN &&
+			oldvpinfo->nEntry + list_length(desc->newcolvals) != nvp)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("stored vpinfo entry count %d does not match the %d columns",
+							oldvpinfo->nEntry,
+							nvp - (int) list_length(desc->newcolvals))));
+
+		/* the copy loop below walks nEntry: it must fit the varlena */
+		if (oldvpinfo->nEntry < 0 ||
+			VARSIZE(dv) < aocs_vpinfo_size(oldvpinfo->nEntry))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("stored vpinfo entry count %d exceeds its size %zu",
+							oldvpinfo->nEntry, (size_t) VARSIZE(dv))));
 
 		/* copy existing columns' eofs to new vpinfo */
 		for (i = 0; i < oldvpinfo->nEntry; ++i)
@@ -1286,6 +1313,13 @@ aocsvpinfo_decode(PG_FUNCTION_ARGS)
 	int			i = PG_GETARG_INT32(1);
 	int			j = PG_GETARG_INT32(2);
 	int64		result;
+
+	if (VARSIZE_ANY(vpinfo) < (int) offsetof(AOCSVPInfo, entry) ||
+		vpinfo->nEntry < 0 ||
+		VARSIZE_ANY(vpinfo) != aocs_vpinfo_size(vpinfo->nEntry))
+		ereport(ERROR, (errcode(ERRCODE_DATA_CORRUPTED),
+						errmsg("vpinfo of size %zu does not match its %d entries",
+							   (size_t) VARSIZE_ANY(vpinfo), vpinfo->nEntry)));
 
 	if (i < 0 || i >= vpinfo->nEntry)
 		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),

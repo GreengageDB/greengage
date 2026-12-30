@@ -236,7 +236,12 @@ AppendOnlyVisimapEntry_Copyout(
 
 		/* Reuse the data buffer if possible */
 		Assert(visiMapEntry->data);
-		Assert(APPENDONLY_VISIMAP_DATA_BUFFER_SIZE >= VARSIZE(detoast_value));
+		if (VARSIZE(detoast_value) > APPENDONLY_VISIMAP_DATA_BUFFER_SIZE)
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_CORRUPTED),
+					 errmsg("visimap entry of size %zu exceeds the data buffer size %zu",
+							(size_t) VARSIZE(detoast_value),
+							(size_t) APPENDONLY_VISIMAP_DATA_BUFFER_SIZE)));
 		memcpy(visiMapEntry->data, detoast_value, VARSIZE(detoast_value));
 
 		dataSize = VARSIZE(detoast_value) -

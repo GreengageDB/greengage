@@ -96,4 +96,40 @@ SELECT gp_hyperloglog_get_estimate('8gYCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
 -- b) Test convert an invalid hloglog counter.
 SELECT gp_hyperloglog_get_estimate('blah');
-ERROR:  ERROR: The stored counter is version 161 while the library is version 2. Please change library version or use upgrade function to upgrade the counter (gp_hyperloglog.c:970)
+ERROR:  hyperloglog counter is shorter than its header (3 bytes)
+LINE 1: SELECT gp_hyperloglog_get_estimate('blah');
+                                           ^
+-- 5. Malformed counters must be rejected at receive time.
+-- a) Invalid base64 input.
+SELECT '!!!!'::gp_hyperloglog_estimator;
+ERROR:  invalid base64 sequence
+LINE 1: SELECT '!!!!'::gp_hyperloglog_estimator;
+               ^
+-- b) Too short to hold the header.
+SELECT 'blah'::gp_hyperloglog_estimator;
+ERROR:  hyperloglog counter is shorter than its header (3 bytes)
+LINE 1: SELECT 'blah'::gp_hyperloglog_estimator;
+               ^
+-- c) Out-of-range bin width.
+SELECT 'DBACAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='::gp_hyperloglog_estimator;
+ERROR:  hyperloglog bin width 16 is out of range
+LINE 1: SELECT 'DBACAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...
+               ^
+-- d) Index bits out of range (b=30).
+SELECT 'HggCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='::gp_hyperloglog_estimator;
+ERROR:  hyperloglog bin width 8 is out of range
+LINE 1: SELECT 'HggCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...
+               ^
+-- e) Declared dense layout larger than the buffer.
+SELECT 'BAUCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='::gp_hyperloglog_estimator;
+ERROR:  hyperloglog counter is shorter than its 16 dense bins require
+LINE 1: SELECT 'BAUCAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...
+               ^
+-- f) A valid counter must survive a text round-trip.
+SELECT gp_hyperloglog_get_estimate((gp_hyperloglog_accum(x::text)::text)::gp_hyperloglog_estimator)
+  FROM (SELECT md5(i::text) AS x FROM generate_series(1, 100)i) t;
+ gp_hyperloglog_get_estimate 
+-----------------------------
+          100.30560977271011
+(1 row)
+
