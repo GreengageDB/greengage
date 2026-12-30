@@ -374,6 +374,9 @@ diff_and_exit() {
 	export COORDINATOR_DATA_DIRECTORY="${NEW_DATADIR}/qddir/demoDataDir-1"
 	${NEW_BINDIR}/gpstart -a ${args}
 
+	# If testing migration with merged extensions, check that extension is
+	# absent and objects that depended on it are migrated.
+	# Also do a cleanup.
 	if (( cross_version_upgrade && test_merged_extension && !smoketest && !perf_test )); then
 		if ! "${NEW_BINDIR}/psql" -X -v ON_ERROR_STOP=1 -d postgres \
 			-f "$script_dir/test_gpdb_cursor_post.sql"; then
@@ -629,6 +632,7 @@ main() {
 	echo -n 'Dumping database schema before upgrade... '
 	dump_database_schema "${dump_path}" "${partitions_dump_path}" "${partitions_query}" "${queries_query}" ""
 
+	# If testing migration with merged extensions, create extension and a dependent view.
 	if (( cross_version_upgrade && test_merged_extension && !smoketest && !perf_test )); then
 		# Install after the baseline dump because the extension becomes
 		# part of core in 7 and will intentionally disappear on upgrade.

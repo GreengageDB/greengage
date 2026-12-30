@@ -48,6 +48,27 @@ else
     echo "DUMP_OPTIONS is set. This test will pass ${DUMP_OPTIONS} to pg_dump."
 fi
 
+MIGRATION_TEST=${MIGRATION_TEST:-baseline}
+if [ -z "${MIGRATION_TEST}" ]; then
+    echo "MIGRATION_TEST environment variable is not set. No additional options will be passed to pg_dump."
+else
+    echo "MIGRATION_TEST is set. This test will pass ${MIGRATION_TEST} to pg_dump."
+fi
+
+TEST_OPTIONS=()
+case "$MIGRATION_TEST" in
+    baseline)
+        TEST_OPTIONS=()
+        ;;
+    merged)
+        TEST_OPTIONS=(-X)
+        ;;
+    *)
+        echo "Unknown migration test: $MIGRATION_TEST"
+        exit 1
+        ;;
+esac
+
 set -x
 
 # Create Greengage 6 demo cluster.
@@ -76,6 +97,7 @@ echo 'CREATE DATABASE regression;' | psql template1 -f-
 pushd ${GREENGAGE7_SRC}/src/bin/pg_upgrade
 ./test_gpdb.sh \
     -r -x \
+    ${TEST_OPTIONS} \
     -b ${GREENGAGE7_INSTALLATION}/bin \
     -B ${GREENGAGE6_INSTALLATION}/bin \
     -O ${GREENGAGE6_SRC}/gpAux/gpdemo/datadirs/ \
