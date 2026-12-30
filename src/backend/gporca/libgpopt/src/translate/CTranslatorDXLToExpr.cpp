@@ -1230,7 +1230,11 @@ CTranslatorDXLToExpr::PexprLogicalCTEAnchor(const CDXLNode *dxlnode)
 	ULONG ulCTEId = pdxlopCTEAnchor->Id();
 
 	CDXLNode *pdxlnCTEProducer = m_phmulpdxlnCTEProducer->Find(&ulCTEId);
-	GPOS_ASSERT(nullptr != pdxlnCTEProducer);
+	if (nullptr == pdxlnCTEProducer)
+	{
+		GPOS_RAISE(gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
+				   GPOS_WSZ_LIT("CTE anchor with no matching producer"));
+	}
 
 	ULONG id = UlMapCTEId(ulCTEId);
 	// mark that we are about to start processing this new CTE and keep track
@@ -2164,7 +2168,12 @@ CTranslatorDXLToExpr::Ptabdesc(CDXLTableDescr *table_descr)
 		INT attno = pdxlcoldesc->AttrNum();
 
 		ULONG *pulPos = phmiulAttnoPosMapping->Find(&attno);
-		GPOS_ASSERT(nullptr != pulPos);
+		if (nullptr == pulPos)
+		{
+			GPOS_RAISE(
+				gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
+				GPOS_WSZ_LIT("column not found in the attribute mapping"));
+		}
 		const IMDColumn *pmdcolNext = pmdrel->GetMdCol(*pulPos);
 
 		BOOL is_nullable = pmdcolNext->IsNullable();
@@ -2200,7 +2209,13 @@ CTranslatorDXLToExpr::Ptabdesc(CDXLTableDescr *table_descr)
 			const IMDColumn *pmdcol = pmdrel->PartColAt(ul);
 			INT attrnum = pmdcol->AttrNum();
 			ULONG *pulPos = phmiulAttnoColMapping->Find(&attrnum);
-			GPOS_ASSERT(nullptr != pulPos);
+			if (nullptr == pulPos)
+			{
+				GPOS_RAISE(
+					gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
+					GPOS_WSZ_LIT(
+						"partition column not found in the attribute mapping"));
+			}
 			ptabdesc->AddPartitionColumn(*pulPos);
 		}
 	}
@@ -3095,11 +3110,9 @@ CTranslatorDXLToExpr::Ews(EdxlWinStage edxlws)
 		{EdxlwinstageImmediate, CScalarWindowFunc::EwsImmediate},
 		{EdxlwinstagePreliminary, CScalarWindowFunc::EwsPreliminary},
 		{EdxlwinstageRowKey, CScalarWindowFunc::EwsRowKey}};
-#ifdef GPOS_DEBUG
 	const ULONG arity =
 		GPOS_ARRAY_SIZE(window_frame_boundary_to_frame_boundary_mapping);
-	GPOS_ASSERT(arity > (ULONG) edxlws && "Invalid window stage");
-#endif
+	GPOS_RTL_ASSERT(arity > (ULONG) edxlws && "Invalid window stage");
 	CScalarWindowFunc::EWinStage ews = (CScalarWindowFunc::EWinStage)
 		window_frame_boundary_to_frame_boundary_mapping[(ULONG) edxlws][1];
 
@@ -4107,7 +4120,13 @@ CTranslatorDXLToExpr::AddDistributionColumns(
 		const IMDColumn *pmdcol = pmdrel->GetDistrColAt(ul);
 		INT attno = pmdcol->AttrNum();
 		ULONG *pulPos = phmiulAttnoColMapping->Find(&attno);
-		GPOS_ASSERT(nullptr != pulPos);
+		if (nullptr == pulPos)
+		{
+			GPOS_RAISE(
+				gpopt::ExmaGPOPT, gpopt::ExmiUnexpectedOp,
+				GPOS_WSZ_LIT(
+					"distribution column not found in the attribute mapping"));
+		}
 
 		IMDId *opfamily = nullptr;
 		if (GPOS_FTRACE(EopttraceConsiderOpfamiliesForDistribution))

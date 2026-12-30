@@ -316,7 +316,7 @@ public:
 	T *
 	operator[](ULONG pos) const
 	{
-		GPOS_ASSERT(pos < m_size && "Out of bounds access");
+		GPOS_RTL_ASSERT(pos < m_size && "Out of bounds access");
 		return (T *) m_elems[pos];
 	}
 

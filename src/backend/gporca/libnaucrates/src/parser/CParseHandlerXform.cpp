@@ -84,10 +84,15 @@ CParseHandlerXform::StartElement(const XMLCh *const,  // element_uri,
 		CDXLUtils::CreateMultiByteCharStringFromWCString(
 			m_mp, str_xform_name->GetBuffer());
 	m_xform = CXformFactory::Pxff()->Pxf(char_str_xform_name);
-	GPOS_ASSERT(nullptr != m_xform);
-
 	GPOS_DELETE(str_xform_name);
 	GPOS_DELETE_ARRAY(char_str_xform_name);
+
+	if (nullptr == m_xform)
+	{
+		GPOS_RAISE(gpdxl::ExmaDXL, gpdxl::ExmiDXLInvalidAttributeValue,
+				   CDXLTokens::GetDXLTokenStr(EdxltokenName)->GetBuffer(),
+				   CDXLTokens::GetDXLTokenStr(EdxltokenXform)->GetBuffer());
+	}
 }
 
 
