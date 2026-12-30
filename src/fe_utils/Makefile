@@ -20,9 +20,15 @@ include $(top_builddir)/src/Makefile.global
 override CPPFLAGS := -DFRONTEND -I$(libpq_srcdir) $(CPPFLAGS)
 
 OBJS = conditional.o mbprint.o print.o psqlscan.o recovery_gen.o \
-       simple_list.o string_utils.o
+       simple_list.o string_utils.o wchar.o
 
 all: libpgfeutils.a
+
+# string_utils.c needs encoding functions from wchar.c that libpq does not
+# export.  As libpq does, symlink the backend source file in here and build
+# our own object file.
+wchar.c: % : $(top_srcdir)/src/backend/utils/mb/%
+	rm -f $@ && $(LN_S) $< .
 
 libpgfeutils.a: $(OBJS)
 	rm -f $@
@@ -45,7 +51,7 @@ uninstall:
 	rm -f '$(DESTDIR)$(libdir)/libpgfeutils.a'
 
 clean distclean:
-	rm -f libpgfeutils.a $(OBJS) lex.backup
+	rm -f libpgfeutils.a $(OBJS) lex.backup wchar.c
 
 # psqlscan.c is supposed to be in the distribution tarball,
 # so do not clean it in the clean/distclean rules
