@@ -49,7 +49,7 @@ my @contrib_excludes = (
 	'sepgsql',          'brin',
 	'test_extensions',  'test_misc',
 	'test_pg_dump',     'snapshot_too_old',
-	'unsafe_tests');
+	'unsafe_tests',     'test_escape');
 
 # Set of variables for frontend modules
 my $frontend_defines = { 'initdb' => 'FRONTEND' };
@@ -160,6 +160,7 @@ sub mkvcbuild
 	$libpgfeutils->AddDefine('FRONTEND');
 	$libpgfeutils->AddIncludeDir('src/interfaces/libpq');
 	$libpgfeutils->AddFiles('src/fe_utils', @pgfeutilsfiles);
+	$libpgfeutils->AddFile('src/backend/utils/mb/wchar.c');
 
 	if (!$buildclient)
 	{

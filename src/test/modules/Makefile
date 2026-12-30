@@ -12,6 +12,7 @@ SUBDIRS = \
 		  test_bloomfilter \
 		  test_custom_scan \
 		  test_ddl_deparse \
+		  test_escape \
 		  test_extensions \
 		  test_integerset \
 		  test_misc \
