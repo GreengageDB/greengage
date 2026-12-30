@@ -114,15 +114,14 @@ select gp_inject_fault('appendonly_insert', 'reset', '', '', 'test_data', 1, -1,
 where role = 'p';
 
 -- Test an exception caught inside the function
+-- Use a local function scan so division by zero occurs in ExecutorRun.
+-- A segment could report the error while the coordinator is still in ExecutorStart.
 \c
-create table t (i int);
-insert into t values(0);
-
 do $$
 declare
 j int;
 begin
-    select 1 / i from t into strict j;
+    select 1 / i from generate_series(0, 0) i into strict j;
     raise warning '%', j;
     exception when others then raise warning '%', sqlerrm;
     raise warning '%', 2;
